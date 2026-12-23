@@ -1,0 +1,719 @@
+{
+  "title_id": "00040000000A0500",
+  "hooks": [
+    {
+      "symbol": "f_00100000",
+      "subsystem": "core",
+      "description": "CRT0 boot entry hook — initializes FE5E runtime, structured logger, and live debug config",
+      "source": "src/hooks/fe5e_boot_hook.c"
+    },
+    {
+      "symbol": "f_002B4CF0",
+      "subsystem": "combat",
+      "description": "BattleCalc::GetHit — traces vanilla Hit/Avoid and Shadow 5e Attack Bonus vs AC Hit%",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002B4DA4",
+      "subsystem": "combat",
+      "description": "BattleCalc::GetCrit — traces vanilla Crit/Dodge and Shadow 5e Crit%",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002B49A4",
+      "subsystem": "combat",
+      "description": "BattleCalc::GetDamage — traces vanilla Atk-Def damage and Shadow 5e weapon dice",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002B3510",
+      "subsystem": "combat",
+      "description": "Unit::GetHealPower — replaces static Staff healing with BG3/5e healing dice rolls",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002EBEF4",
+      "subsystem": "combat",
+      "description": "MapSeqItem::ApplyHealPotion — replaces flat Vulnerary (10), Concoction (20), & Elixir (Full) map potion heals with live BG3/5e dice rolls (2d4+2, 4d4+4, 8d4+8)",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002EC198",
+      "subsystem": "combat",
+      "description": "Unit::ApplyItemEffect — replaces flat Vulnerary/Concoction menu heals with live 5e dice rolls (2d4+2, 4d4+4)",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003EEA6C",
+      "subsystem": "combat",
+      "description": "BattleInfo::FinalizeForecast — overrides inlined Battle Forecast Hit% (+0x24) and Crit% (+0x28) with exact 5e odds",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003EEEE0",
+      "subsystem": "combat",
+      "description": "BattleInfo::CalcDualRates — overrides Dual Strike% (+0x54) and Dual Guard% (+0x58) with support-scaled 5e 1d20 DCs",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002F3AC0",
+      "subsystem": "combat",
+      "description": "Unit::GetMaxHp — scales unit Max HP pools to BG3 proportions (default 60%) and clamps live Unit+0x8F current HP",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_001FD9B0",
+      "subsystem": "ui",
+      "description": "Top-Screen Battle Forecast card builder — captures both BattleSides for live 5e dice-range & modifier overlay",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_001FE5B8",
+      "subsystem": "ui",
+      "description": "Pair-Up Preview card builder — draws live 5e partner role passive, before/after AC, and Dual Strike/Guard% before pairing up",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002E169C",
+      "subsystem": "ui",
+      "description": "Bottom-Screen Detailed Battle Forecast DMG drawer — captures active BattleSide for 5e dice roll rendering",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_001F1428",
+      "subsystem": "ui",
+      "description": "Bottom-Screen Unit Stat Sheet drawer — captures displayed Unit* so Atk renders 5e weapon dice roll instead of static integer",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002E0818",
+      "subsystem": "ui",
+      "description": "Native right-aligned number drawer — renders 5e min-max damage range, ADV/DIS badges, dice formula, AC, and modifiers on Battle Forecast",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002E23B8",
+      "subsystem": "ui",
+      "description": "Native UI sprite drawer — repositions Battle Forecast x2/x4 follow-up icon outside the parchment card like a clean external flag",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_00303060",
+      "subsystem": "ui",
+      "description": "Mess::Find — dynamically injects 5e weapon/healing descriptions (MIID_H_*) and live unit stat tooltips (MID_H_INFO_*) for both Mess::Get and ItemData::GetHelp",
+      "source": "src/hooks/fe5e_text_hooks.c"
+    },
+    {
+      "symbol": "f_002681E0",
+      "subsystem": "combat",
+      "description": "BattleCalc::ResolveStrikeSimple — traces strike entry/exit, HP deltas, and opens combat RNG scope",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002687E0",
+      "subsystem": "combat",
+      "description": "BattleCalc::ResolveStrikeMain — traces full attack resolution, HP deltas, and opens combat RNG scope",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002F1164",
+      "subsystem": "rng",
+      "description": "Random::GetValue — traces live combat RNG rolls (2RN hit pair, 1RN crit, skill procs) with caller LR",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003CDCD4",
+      "subsystem": "combat",
+      "description": "ExpProc::ApplyLeadWeaponExp — keeps Staves (+2) & E->D weapons (+2) at vanilla WEXP and scales D+ weapons to +1 (+2 w/ Discipline) for 5e pacing",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003CE188",
+      "subsystem": "combat",
+      "description": "ExpProc::ApplySupportWeaponExp — applies the same E->D (+2) / D+ (+1) / Staff (+2) WEXP pacing to Dual Strike partners",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003CE670",
+      "subsystem": "combat",
+      "description": "ExpProc::Init — grants Pair-Up partners 50% shared EXP (level-difference scaled, no Dual-Strike double-dip) with native dual EXP bar & level-up UI",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_00153EA8",
+      "subsystem": "combat",
+      "description": "ChapterSeq::OnChapterClear — logs updated Camp Catch-Up training floor after chapter victory",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_00192728",
+      "subsystem": "combat",
+      "description": "MenuItem::OnYButton — triggers manual Camp Catch-Up training on lagging units in Battle Prep / World Map Inventory, Pick Units, and Units List",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003D7D8C",
+      "subsystem": "combat",
+      "description": "Menu::Tick — tracks active roster menu and chains native ExpProc Level-Up screens level-by-level until the unit reaches the Camp Catch-Up floor",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003DCB54",
+      "subsystem": "debug",
+      "description": "MainSeq Label 1 boot hook — skips intro/title to initialize playground or open IS Debug Title Menu",
+      "source": "src/hooks/fe5e_playground_hooks.c"
+    },
+    {
+      "symbol": "f_001925F4",
+      "subsystem": "debug",
+      "description": "MainSeq Label 2 boot hook — warps directly into flat combat playground chapter via debugTitle::ChapterItem::Decide",
+      "source": "src/hooks/fe5e_playground_hooks.c"
+    },
+    {
+      "symbol": "f_00175E24",
+      "subsystem": "unit",
+      "description": "MapSeqHuman tick hook — exports live map units JSON and executes live Creative Mode / Studio commands",
+      "source": "src/hooks/fe5e_unit_bridge.c"
+    },
+    {
+      "symbol": "f_00153A90",
+      "subsystem": "debug",
+      "description": "ChapterSeq::Create — skips all story cutscenes & battle prep menu straight into Player Phase in Playground mode",
+      "source": "src/hooks/fe5e_playground_hooks.c"
+    },
+    {
+      "symbol": "f_0015318C",
+      "subsystem": "debug",
+      "description": "ChapterSeq::InitMapUnits — flattens 32x32 terrain grid to walkable Plain and clears map clutter for sandbox",
+      "source": "src/hooks/fe5e_playground_hooks.c"
+    },
+    {
+      "symbol": "f_002D997C",
+      "subsystem": "audio",
+      "description": "LookupSoundPlayer — identifies the 4 BGM channels so SFX stay at 100% volume",
+      "source": "src/hooks/fe5e_playground_hooks.c"
+    },
+    {
+      "symbol": "f_002EEE3C",
+      "subsystem": "audio",
+      "description": "Sound::SetBGMVolume — forces BGM-only channels to 0.0f (SFX only, zero music) when mute_bgm=1",
+      "source": "src/hooks/fe5e_playground_hooks.c"
+    },
+    {
+      "symbol": "f_003CFA78",
+      "subsystem": "debug",
+      "description": "GameUserData::SetSkipState — keeps skip_state=4 during Playground boot until Player Phase starts",
+      "source": "src/hooks/fe5e_playground_hooks.c"
+    },
+    {
+      "symbol": "f_002E8898",
+      "subsystem": "debug",
+      "description": "WorldMap::FindNodeForChapter — returns NULL once during Playground boot so Arena Ferox & all chapters route straight to ChapterSeq Label 5",
+      "source": "src/hooks/fe5e_playground_hooks.c"
+    },
+    {
+      "symbol": "f_00153504",
+      "subsystem": "debug",
+      "description": "ChapterSeq::ShouldSkipBattlePrep — bypasses Battle Prep / Sortie menu in Playground mode",
+      "source": "src/hooks/fe5e_playground_hooks.c"
+    },
+    {
+      "symbol": "f_00153628",
+      "subsystem": "debug",
+      "description": "ChapterSeq::StartMapSeq — logs transition straight into Player Phase MapSeq",
+      "source": "src/hooks/fe5e_playground_hooks.c"
+    },
+    {
+      "symbol": "f_00315C2C",
+      "subsystem": "debug",
+      "description": "MainLoop system tick — pulses START to instantly skip opening story dialogue while spawning all units until Player Phase opens",
+      "source": "src/hooks/fe5e_playground_hooks.c"
+    },
+    {
+      "symbol": "f_003BCC04",
+      "subsystem": "turn_order",
+      "description": "MapSeq::PhaseBegin — initializes BG3 Initiative queue and masks non-active units",
+      "source": "src/hooks/fe5e_initiative_hooks.c"
+    },
+    {
+      "symbol": "f_003BC0DC",
+      "subsystem": "turn_order",
+      "description": "MapSeq::DispatchPhase — syncs active Initiative faction and unit mask before Human/AI turn",
+      "source": "src/hooks/fe5e_initiative_hooks.c"
+    },
+    {
+      "symbol": "f_0039802C",
+      "subsystem": "turn_order",
+      "description": "MapStatus::AdvancePhase — advances BG3 Individual/Linked Initiative queue and increments Turn per Round",
+      "source": "src/hooks/fe5e_initiative_hooks.c"
+    },
+    {
+      "symbol": "f_003BC120",
+      "subsystem": "turn_order",
+      "description": "MapSeq::ShowPhaseBanner — suppresses Player/Enemy Phase banner spam between individual turns",
+      "source": "src/hooks/fe5e_initiative_hooks.c"
+    },
+    {
+      "symbol": "f_003BC758",
+      "subsystem": "turn_order",
+      "description": "MapSeq::ShowTurnBanner — suppresses Turn banner spam during BG3 Initiative mode",
+      "source": "src/hooks/fe5e_initiative_hooks.c"
+    },
+    {
+      "symbol": "f_003BC398",
+      "subsystem": "turn_order",
+      "description": "MapSeq::ProcTerrainHeal — limits terrain heal ticks to once per full BG3 Round",
+      "source": "src/hooks/fe5e_initiative_hooks.c"
+    },
+    {
+      "symbol": "f_003BC6A8",
+      "subsystem": "turn_order",
+      "description": "MapSeq::ProcTerrainDamage — limits terrain hazard ticks to once per full BG3 Round",
+      "source": "src/hooks/fe5e_initiative_hooks.c"
+    },
+    {
+      "symbol": "f_003BC270",
+      "subsystem": "turn_order",
+      "description": "MapSeq::PanToTurnEvent — ensures chapter turn-event camera pan runs at most once per faction per BG3 Round",
+      "source": "src/hooks/fe5e_initiative_hooks.c"
+    },
+    {
+      "symbol": "f_003BCAC0",
+      "subsystem": "turn_order",
+      "description": "MapSeq::RunTurnEvent — ensures sparkle/sub-events fire at most once per faction per BG3 Round",
+      "source": "src/hooks/fe5e_initiative_hooks.c"
+    },
+    {
+      "symbol": "f_002794E0",
+      "subsystem": "turn_order",
+      "description": "Event::TriggerByType — gates Turn/Phase story events & reinforcements (types 7/8/9) to fire only on a faction's first mini-phase per BG3 Round",
+      "source": "src/hooks/fe5e_initiative_hooks.c"
+    },
+    {
+      "symbol": "f_001C3850",
+      "subsystem": "turn_order",
+      "description": "ProcMapRender::Draw — projects 3D map units via Camera::WorldToScreen to draw live turn order # badges and ACT/BNS/MOV HUD",
+      "source": "src/hooks/fe5e_initiative_hooks.c"
+    },
+    {
+      "symbol": "f_0016040C",
+      "subsystem": "actions",
+      "description": "MapSeqMind::Dispatch — snapshots executing unit, mind_id, item_id, and exact terrain move cost before action execution",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_00160034",
+      "subsystem": "actions",
+      "description": "MapSeqMind::FinishAction — enforces BG3 Action + Bonus Action + Split Movement economy and keeps unit active while resources remain",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_002E65DC",
+      "subsystem": "actions",
+      "description": "MapRange::CalcUnitRange — applies remaining Split Movement budget and clears Attack/Staff overlays when Action/Bonus are spent",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_00177040",
+      "subsystem": "actions",
+      "description": "MapSeqHuman::TickIdle — automatically enters Move state (doubled blue range) immediately after choosing Dash",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_00177ED4",
+      "subsystem": "actions",
+      "description": "MapSeqHuman::OnConfirmTile — blocks direct-click quick-Attack/Dance/PairUp/Staff shortcuts when required Action/Bonus is spent",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DC1D4",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::Attack::CheckUsability — disables Attack (Action) when Action is spent",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DBD0C",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::Dance::CheckUsability — disables Dance (Action) when Action is spent",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DB8F4",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::Rod::CheckUsability — checks Staff usability (Physic=Bonus Action, other staves=Action)",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_0018714C",
+      "subsystem": "actions",
+      "description": "mapItemMenu::Rod::CheckUsability — per-slot Staff filter (Physic=Bonus Action, other staves=Action)",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DA1C0",
+      "subsystem": "actions",
+      "description": "mapItemSubMenu::Use::CheckUsability — disables Item Use (Bonus Action) when Bonus Action is spent while keeping Equip/Sort/Discard Free",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DBC34",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::Cheer::CheckUsability — disables Rally (Bonus) and drives injected Dash & Disengage (Action) usability",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DBCF0",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::Cheer::GetName — returns live UTF-16LE labels for injected Dash & Disengage menu commands",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DBCD8",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::Cheer::GetHelp — returns live UTF-16LE help descriptions for injected Dash & Disengage menu commands",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DBC68",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::Cheer::Decide — routes injected Dash & Disengage cleanly through MapSeqMind",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_0030071C",
+      "subsystem": "actions",
+      "description": "Menu::InitItems — injects Dash & Disengage into MapUnitCommand right before Wait",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DB2FC",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::TreasureBox::CheckUsability — disables Chest (Bonus Action) when Bonus Action is spent",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DB9B4",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::Door::CheckUsability — disables Door (Bonus Action) when Bonus Action is spent",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DBFFC",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::Visit::CheckUsability — disables Visit (Bonus Action) when Bonus Action is spent",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DC308",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::United::CheckUsability — disables Pair Up (Main Action) when Action is spent",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DB6D0",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::UnitedChange::CheckUsability — keeps Switch Free before spending Action, disables Switch after Action to prevent lead-swap cheese",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DB77C",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::UnitedChange::Decide — Free Switch transfers pair Action/Bonus/Mov state cleanly to the new lead",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DB8AC",
+      "subsystem": "actions",
+      "description": "MapUnitCommandItem::Cancel — allows pressing B to exit unit command menu after Trade/Convoy/Switch/Transfer/Equip with remaining Split Movement & actions",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DB820",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::MapUnitCommand::OnCancel — routes committed menu exit as FE5E_COST_FREE instead of Wait so unit stays active with remaining resources",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DBEB4",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::Trade::CheckUsability — limits Free Trade to 1x per unit/pair per turn across Split Movement exits",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DA8F4",
+      "subsystem": "actions",
+      "description": "mapItemSubMenu::Trade::CheckUsability — limits Item-submenu Free Trade to 1x per unit/pair per turn",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DAF88",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::Transporter::CheckUsability — limits Free Convoy to 1x per unit/pair per turn",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_001DB458",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::UnitedTrade::CheckUsability — limits Free Transfer to 1x per unit/pair per turn",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_003C5414",
+      "subsystem": "actions",
+      "description": "AIThink::Execute — smart BG3 up-front AI Dash decision (single continuous 2x Mov sprint with zero pause)",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_002CD408",
+      "subsystem": "actions",
+      "description": "Unit::GetMov — temporarily grants 2x Mov during single-pass BG3 AI Dash planning and path building",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
+      "symbol": "f_003CE914",
+      "subsystem": "camera",
+      "description": "Camera::UpdateMatrices — drives 360-degree Free Tactical Camera (Right Stick Yaw/Pitch, R+RY Zoom, R3 Reset) on live MapCamera",
+      "source": "src/hooks/fe5e_camera_hooks.c"
+    },
+    {
+      "symbol": "f_003F0E48",
+      "subsystem": "camera",
+      "description": "MapCamera::UpdateSpriteParams — replaces hardcoded world +Z/+Y sprite offset with camera-aligned view-ray anchor so sprites stay locked to ground reticles across 360-deg yaw & pitch",
+      "source": "src/hooks/fe5e_camera_hooks.c"
+    },
+    {
+      "symbol": "f_003F232C",
+      "subsystem": "camera",
+      "description": "MapCursor::MoveAnalog — rotates Left Stick input by camera yaw for camera-relative tactical cursor movement",
+      "source": "src/hooks/fe5e_camera_hooks.c"
+    },
+    {
+      "symbol": "f_003F2760",
+      "subsystem": "camera",
+      "description": "MapCursor::MoveDPad — rotates D-Pad bits by nearest 90-degree camera quadrant for camera-relative cursor stepping",
+      "source": "src/hooks/fe5e_camera_hooks.c"
+    },
+    {
+      "symbol": "f_00282144",
+      "subsystem": "camera",
+      "description": "MapActor::SetFacingFromVelocity — captures each unit's persistent world-space facing direction during movement",
+      "source": "src/hooks/fe5e_camera_hooks.c"
+    },
+    {
+      "symbol": "f_003D0E7C",
+      "subsystem": "camera",
+      "description": "MapActor::Draw — tracks active MapActor being rendered for non-mutating camera-relative sprite orientation",
+      "source": "src/hooks/fe5e_camera_hooks.c"
+    },
+    {
+      "symbol": "f_003DD6EC",
+      "subsystem": "camera",
+      "description": "UnitSprite::GetAnimFrame — non-mutating register override of anim_id/frame for persistent world facing minus camera yaw",
+      "source": "src/hooks/fe5e_camera_hooks.c"
+    },
+    {
+      "symbol": "f_0014A94C",
+      "subsystem": "camera",
+      "description": "MapActor::DepthSortComparator — sorts billboarded map unit sprites by true camera-forward depth at any 360-degree yaw",
+      "source": "src/hooks/fe5e_camera_hooks.c"
+    },
+    {
+      "symbol": "f_00177850",
+      "subsystem": "movement",
+      "description": "MapSeqHuman::TickMove — drives BG3/FE steerable analog ghost, curved trail, live terrain boost updates, and camera tracking",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_003F4914",
+      "subsystem": "movement",
+      "description": "MapArrow::Draw — renders 3D max-range ring, glowing curved Fire Emblem cyan ribbon + arrowhead, circular ghost foot ring, and translucent ghost sprite",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_003F1808",
+      "subsystem": "movement",
+      "description": "MapCursor::DrawBrackets — hides blue square tile brackets while steering the free-movement ghost",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_003F2AC4",
+      "subsystem": "movement",
+      "description": "MapCursor::DrawGlove — hides floating white cursor glove while steering the free-movement ghost",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_0038F680",
+      "subsystem": "movement",
+      "description": "ProcMoveCommon::Tick — smoothly walks real MapActor & Paired-Up partner along the exact recorded curved ghost trail",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_002F729C",
+      "subsystem": "movement",
+      "description": "MapActor::SyncPosFromUnit — preserves authoritative continuous (wx, wy, wz) world coordinates across menus, combat, and turns",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_002CB3F0",
+      "subsystem": "movement",
+      "description": "MapActor::CalcWorldPos — returns authoritative continuous (wx, wy, wz) in vfp[0..2] (preserving Pair-Up offsets) so ProcMoveCommon::End and all callers never snap units back to grid centers",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_003F7738",
+      "subsystem": "movement",
+      "description": "MapGrid::Draw — cleanly hides Awakening's outer map-border grid lines whenever Pillar 3 Free Movement is enabled",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_002DC7F4",
+      "subsystem": "movement",
+      "description": "MapCursor::Tick — detaches idle map cursor from tile-grid snapping into smooth camera-relative analog/D-Pad continuous movement",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_00177C50",
+      "subsystem": "movement",
+      "description": "MapSeqHuman::SelectUnitAtCursor — resolves unit selection by continuous Euclidean proximity to the circular cursor instead of integer tile lookup",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_003F2A3C",
+      "subsystem": "movement",
+      "description": "MapCursor::JumpToTile — routes L-button cycling and system cursor jumps to each unit's authoritative continuous world position",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_002DACB8",
+      "subsystem": "movement",
+      "description": "MapMove::CheckAmbushCollision — bypasses legacy grid L-path ambush trap (mind_id=0x18 forced End Turn) for already-validated Free Movement trails",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_002DD5D4",
+      "subsystem": "movement",
+      "description": "MapTarget::Build — replaces integer Manhattan adjacency/range with continuous Euclidean world-space targeting for Attack, Staff, Pair Up, Trade, Talk, Dance, and Transfer",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_0021E404",
+      "subsystem": "movement",
+      "description": "MapSeqAI::BuildMovePath — writes minimal step handoff for continuous Euclidean AI trails and skips legacy grid BFS/ambush L-path checks",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_001608E0",
+      "subsystem": "movement",
+      "description": "MapSeqMind::MoveActor — smoothly animates sub-tile continuous AI movements via ProcMoveCommon even when integer tile stays the same",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_001784C4",
+      "subsystem": "movement",
+      "description": "MapSeqHuman::OnConfirmPrep — replaces Battle Prep grid slot swapping with free continuous unit placement anywhere inside the smooth Deployment Zone",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_002C44A8",
+      "subsystem": "movement",
+      "description": "MapSortie::ApplySelection — maintains MapDeploy slot bijection across Select Units swaps, guards MapInfo playable bounds against (-1,-1) OOB clobbering, and cleanly syncs continuous positions",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_002CB4E8",
+      "subsystem": "reactions",
+      "description": "MapBattle::Init — forces Overworld Map-Battle ('Animations Off') mode and suppresses boss dialogue when resolving a BG3 Opportunity Attack clash with native Hit/Kill EXP",
+      "source": "src/hooks/fe5e_reaction_hooks.c"
+    },
+    {
+      "symbol": "f_002CBC3C",
+      "subsystem": "movement",
+      "description": "MapBattle::GlideActorToPos — shifts Overworld Dual/Pair-Up staging (f_00197A3C/f_00198138) from integer tile centers to authoritative continuous g_fpos and clamps away from impassable cliff tiles",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_00198138",
+      "subsystem": "reactions",
+      "description": "MapSeqBattle::SpreadPairUpStance — skips straight-line Pair-Up stance spread (and gated f_00197A3C rejoin) during OA MapBattles so Paired-Up movers stay at the OA exit point instead of clipping diagonally toward Unit+0x90/+0x91",
+      "source": "src/hooks/fe5e_reaction_hooks.c"
+    },
+    {
+      "symbol": "f_0027244C",
+      "subsystem": "movement",
+      "description": "Map::FindAdjacentSupportPartner — upgrades adjacent Dual-Strike/Support partner discovery from 4-cardinal tile checks to continuous Euclidean world-space ring adjacency (<= 1.50u)",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_002AECCC",
+      "subsystem": "movement",
+      "description": "BattleAura::EvalNearbyUnit — converts vanilla Manhattan aura distances into continuous Euclidean ring distances so Solidarity/Hex (<= 1.50u) and Charm/Demoiselle/Anathema/Tantivy/Focus (<= 3.50u) activate off continuous rings",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_002E12C4",
+      "subsystem": "ui",
+      "description": "Portrait::Draw — hides right-side Enemy portrait in Top-Screen Full Battle Forecast (lr=0x001FDB30) to clear space for the descriptive top-right 5e Roll Breakdown",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002DFD98",
+      "subsystem": "ui",
+      "description": "Nameplate::Draw — hides right-side Enemy and Enemy Pair-Up name pills in Top-Screen Full Battle Forecast (lr=0x001FDF48/0x001FDF98)",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_0041670C",
+      "subsystem": "ui",
+      "description": "BattleForecast::DrawWeaponBar — hides right-side Enemy weapon bar (x>=200) in Top-Screen Full Battle Forecast while preserving Player Weapon Triangle arrow",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002B7948",
+      "subsystem": "ui",
+      "description": "Font::DrawIntCentered — hides right-side Enemy HP number (x>=200) in Top-Screen Full Battle Forecast (lr=0x00416C84)",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002E0778",
+      "subsystem": "ui",
+      "description": "Font::DrawDashes — hides right-side Enemy '-' Atk/Hit/Crit dashes (x>=200) in Top-Screen Full Battle Forecast (lr=0x00416DE4/0x00416E78/0x00416F0C)",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_0026B890",
+      "subsystem": "ui",
+      "description": "RefineMenu::EditParam::Draw — captures active Forge row (Mt/Hit/Crit) and live RefineProc weapon/pips for 5e Forge UI display",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003E10F0",
+      "subsystem": "ui",
+      "description": "RefineMenu::EditPower::GetMaxPips — caps Forged Mt to bounded 5e max (3 pips = +3 Damage)",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003E0708",
+      "subsystem": "ui",
+      "description": "RefineMenu::EditHit::GetMaxPips — caps Forged Hit/Save DC to bounded 5e max (2 pips = +2 Hit/DC)",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003DFE20",
+      "subsystem": "ui",
+      "description": "RefineMenu::EditCritical::GetMaxPips — caps Forged Crit to bounded 5e max (2 pips, floored at 17-20; 0 for Save Spells)",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003E0E80",
+      "subsystem": "ui",
+      "description": "RefineMenu::EditParam::OnTick — enforces bounded 5e total Forge cap (4 pips total across Mt + Hit + Crit)",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_0026BCE0",
+      "subsystem": "ui",
+      "description": "Refine::CalcCost — multiplies all Forge stage gold costs by 3x (FE5E_FORGE_COST_MULT) across UI, affordability checks, and deduction",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    }
+  ]
+}

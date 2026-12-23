@@ -1,0 +1,95 @@
+filters:
+  and:
+    - file.ext == "md"
+    - '!file.inFolder("_templates")'
+
+formulas:
+  source_count: 'if(source_paths, source_paths.length, 0)'
+
+properties:
+  file.name:
+    displayName: Note
+  doc_type:
+    displayName: Type
+  pillar:
+    displayName: Pillar
+  status:
+    displayName: Status
+  updated:
+    displayName: Updated
+  source_paths:
+    displayName: Source Paths
+  recomp_tus:
+    displayName: Recomp TUs
+  entrypoints:
+    displayName: Entrypoints
+  tags:
+    displayName: Tags
+
+views:
+  - type: table
+    name: All Documentation
+    order:
+      - file.name
+      - doc_type
+      - pillar
+      - status
+      - updated
+    sort:
+      - property: file.name
+        direction: ASC
+  - type: table
+    name: Code Map (Reverse Engineering)
+    filters:
+      and:
+        - doc_type == "code-map"
+    order:
+      - file.name
+      - pillar
+      - status
+      - recomp_tus
+      - entrypoints
+      - updated
+  - type: table
+    name: Mod Components
+    filters:
+      and:
+        - doc_type == "component"
+    order:
+      - file.name
+      - pillar
+      - status
+      - source_paths
+      - entrypoints
+  - type: table
+    name: Roadmap & Pillars
+    filters:
+      and:
+        - doc_type == "roadmap"
+    order:
+      - file.name
+      - pillar
+      - status
+      - updated
+  - type: table
+    name: Architecture & Runbooks
+    filters:
+      or:
+        - doc_type == "overview"
+        - doc_type == "architecture"
+        - doc_type == "runbook"
+    order:
+      - file.name
+      - doc_type
+      - status
+      - updated
+  - type: table
+    name: Decisions (ADRs)
+    filters:
+      and:
+        - doc_type == "decision"
+    order:
+      - file.name
+      - status
+      - updated
+      - tags

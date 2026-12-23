@@ -1,0 +1,2569 @@
+{
+  "version": 1,
+  "description": "Fire Emblem: Awakening 5e per-weapon dice, properties & damage types (all 202 items)",
+  "weapons": [
+    {
+      "item_id": 0,
+      "name": "(Unarmed)",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 1,
+      "name": "Bronze Sword",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "finesse",
+        "light"
+      ],
+      "note": "Shortsword tier"
+    },
+    {
+      "item_id": 2,
+      "name": "Iron Sword",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "finesse"
+      ],
+      "note": "Balanced arming sword"
+    },
+    {
+      "item_id": 3,
+      "name": "Steel Sword",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": "Longsword (STR)"
+    },
+    {
+      "item_id": 4,
+      "name": "Silver Sword",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": "Masterwork longsword"
+    },
+    {
+      "item_id": 5,
+      "name": "Brave Sword",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "finesse",
+        "light",
+        "brave"
+      ],
+      "note": "Twin-strike light blade"
+    },
+    {
+      "item_id": 6,
+      "name": "Armorslayer",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": "Estoc / anti-plate (-4AC, +2d6)"
+    },
+    {
+      "item_id": 7,
+      "name": "Wyrmslayer",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": "Dragon-bane blade (+2d6)"
+    },
+    {
+      "item_id": 8,
+      "name": "Killing Edge",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 19,
+      "props": [
+        "finesse"
+      ],
+      "note": "Keen katana (Crit 19-20)"
+    },
+    {
+      "item_id": 9,
+      "name": "Levin Sword",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Lightning",
+      "crit_threshold": 20,
+      "props": [
+        "magic",
+        "finesse"
+      ],
+      "note": "Arcane lightning blade (MAG)"
+    },
+    {
+      "item_id": 10,
+      "name": "Rapier",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "finesse"
+      ],
+      "note": "Classic 5e Rapier (Finesse, Anti-Armor)"
+    },
+    {
+      "item_id": 11,
+      "name": "Noble Rapier",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "finesse"
+      ],
+      "note": "Exquisite Rapier (Finesse, Anti-Armor)"
+    },
+    {
+      "item_id": 12,
+      "name": "Missiletainn",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 19,
+      "props": [
+        "finesse"
+      ],
+      "note": "Owain's keen blade"
+    },
+    {
+      "item_id": 13,
+      "name": "Sol",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Radiant",
+      "crit_threshold": 20,
+      "props": [
+        "versatile",
+        "drain"
+      ],
+      "note": "Solar greatsword"
+    },
+    {
+      "item_id": 14,
+      "name": "Amatsu",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "finesse"
+      ],
+      "note": "Ranged-slash eastern katana"
+    },
+    {
+      "item_id": 15,
+      "name": "Falchion",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Radiant",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": "Divine Dragon-Slayer"
+    },
+    {
+      "item_id": 16,
+      "name": "Exalted Falchion",
+      "category": "Sword",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Radiant",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": "Awakened Divine Greatsword"
+    },
+    {
+      "item_id": 17,
+      "name": "Parallel Falchion",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Radiant",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": "Lucina's Divine Longsword"
+    },
+    {
+      "item_id": 18,
+      "name": "Mercurius",
+      "category": "Sword",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "Archanean Regalia Greatsword"
+    },
+    {
+      "item_id": 19,
+      "name": "Tyrfing",
+      "category": "Sword",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Radiant",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "Holy Greatsword of Baldr"
+    },
+    {
+      "item_id": 20,
+      "name": "Mystletainn",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Slashing",
+      "crit_threshold": 19,
+      "props": [
+        "heavy"
+      ],
+      "note": "Demon Blade (Crit 19-20)"
+    },
+    {
+      "item_id": 21,
+      "name": "Balmung",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Slashing",
+      "crit_threshold": 19,
+      "props": [
+        "finesse"
+      ],
+      "note": "Legendary Finesse Blade (Crit 19-20)"
+    },
+    {
+      "item_id": 22,
+      "name": "Sol Katti",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 18,
+      "props": [
+        "finesse",
+        "light"
+      ],
+      "note": "Master Keen Blade (Crit 18-20!)"
+    },
+    {
+      "item_id": 23,
+      "name": "Ragnell",
+      "category": "Sword",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "Blessed Ranged Greatsword"
+    },
+    {
+      "item_id": 24,
+      "name": "Ragnell",
+      "category": "Sword",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "Blessed Ranged Greatsword"
+    },
+    {
+      "item_id": 25,
+      "name": "Tree Branch",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 4,
+      "damage_type": "Bludgeoning",
+      "crit_threshold": 20,
+      "props": [
+        "finesse",
+        "light"
+      ],
+      "note": "Improvised stick"
+    },
+    {
+      "item_id": 26,
+      "name": "Soothing Sword",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Radiant",
+      "crit_threshold": 20,
+      "props": [
+        "finesse",
+        "light"
+      ],
+      "note": "Gentle ceremonial sword"
+    },
+    {
+      "item_id": 27,
+      "name": "Glass Sword",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "finesse"
+      ],
+      "note": "Razor-sharp fragile glass blade"
+    },
+    {
+      "item_id": 28,
+      "name": "Superior Edge",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": "Duelist's anti-sword blade"
+    },
+    {
+      "item_id": 29,
+      "name": "Eliwood's Blade",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 30,
+      "name": "Roy's Blade",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "finesse"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 31,
+      "name": "Alm's Blade",
+      "category": "Sword",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 32,
+      "name": "Leif's Blade",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 19,
+      "props": [
+        "finesse",
+        "light"
+      ],
+      "note": "Nimble prince's blade"
+    },
+    {
+      "item_id": 33,
+      "name": "Eirika's Blade",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "finesse"
+      ],
+      "note": "Renais fencing blade"
+    },
+    {
+      "item_id": 34,
+      "name": "Seliph's Blade",
+      "category": "Sword",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Slashing",
+      "crit_threshold": 19,
+      "props": [
+        "versatile"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 35,
+      "name": "Bronze Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "light"
+      ],
+      "note": "Training spear"
+    },
+    {
+      "item_id": 36,
+      "name": "Iron Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": "Standard spear"
+    },
+    {
+      "item_id": 37,
+      "name": "Steel Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "reach"
+      ],
+      "note": "Heavy polearm"
+    },
+    {
+      "item_id": 38,
+      "name": "Silver Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "reach"
+      ],
+      "note": "Masterwork glaive/lance"
+    },
+    {
+      "item_id": 39,
+      "name": "Brave Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "reach",
+        "brave"
+      ],
+      "note": "Twin-thrust lance"
+    },
+    {
+      "item_id": 40,
+      "name": "Javelin",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "thrown"
+      ],
+      "note": "5e Javelin (1d6 Thrown)"
+    },
+    {
+      "item_id": 41,
+      "name": "Short Spear",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "thrown"
+      ],
+      "note": "Weighted throwing spear"
+    },
+    {
+      "item_id": 42,
+      "name": "Spear",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "thrown",
+        "versatile"
+      ],
+      "note": "Heavy throwing spear"
+    },
+    {
+      "item_id": 43,
+      "name": "Beast Killer",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "reach"
+      ],
+      "note": "Anti-cavalry pike (+2d6)"
+    },
+    {
+      "item_id": 44,
+      "name": "Blessed Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Radiant",
+      "crit_threshold": 20,
+      "props": [
+        "reach"
+      ],
+      "note": "Consecrated monster-slayer lance"
+    },
+    {
+      "item_id": 45,
+      "name": "Killer Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 19,
+      "props": [
+        "reach"
+      ],
+      "note": "Keen lance (Crit 19-20)"
+    },
+    {
+      "item_id": 46,
+      "name": "Luna",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy",
+        "reach"
+      ],
+      "note": "Armor-rending lance"
+    },
+    {
+      "item_id": 47,
+      "name": "Gradivus",
+      "category": "Lance",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy",
+        "reach",
+        "thrown"
+      ],
+      "note": "Archanean Regalia Lance"
+    },
+    {
+      "item_id": 48,
+      "name": "Gungnir",
+      "category": "Lance",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy",
+        "reach"
+      ],
+      "note": "Heavenly Dragon Lance"
+    },
+    {
+      "item_id": 49,
+      "name": "G\u00e1e Bolg",
+      "category": "Lance",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy",
+        "reach"
+      ],
+      "note": "Earth-shattering Holy Lance"
+    },
+    {
+      "item_id": 50,
+      "name": "Log",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 4,
+      "damage_type": "Bludgeoning",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "Improvised log"
+    },
+    {
+      "item_id": 51,
+      "name": "Miniature Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 4,
+      "damage_type": "Piercing",
+      "crit_threshold": 19,
+      "props": [
+        "finesse",
+        "thrown",
+        "light"
+      ],
+      "note": "Dart-like miniature lance"
+    },
+    {
+      "item_id": 52,
+      "name": "Shockstick",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Lightning",
+      "crit_threshold": 20,
+      "props": [
+        "magic",
+        "reach"
+      ],
+      "note": "Arcane lightning spear (MAG)"
+    },
+    {
+      "item_id": 53,
+      "name": "Glass Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "reach"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 54,
+      "name": "Superior Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "reach"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 55,
+      "name": "Sigurd's Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 19,
+      "props": [
+        "reach"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 56,
+      "name": "Ephraim's Lnce",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "reach"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 57,
+      "name": "Finn's Lance",
+      "category": "Lance",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "reach"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 58,
+      "name": "Bronze Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "light"
+      ],
+      "note": "Training battleaxe"
+    },
+    {
+      "item_id": 59,
+      "name": "Iron Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "versatile"
+      ],
+      "note": "5e Battleaxe (1d8)"
+    },
+    {
+      "item_id": 60,
+      "name": "Steel Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "5e Greataxe (1d12 Heavy)"
+    },
+    {
+      "item_id": 61,
+      "name": "Silver Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "Masterwork Greataxe (1d12 Heavy)"
+    },
+    {
+      "item_id": 62,
+      "name": "Brave Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy",
+        "brave"
+      ],
+      "note": "Twin-cleave greataxe"
+    },
+    {
+      "item_id": 63,
+      "name": "Hand Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "light",
+        "thrown"
+      ],
+      "note": "5e Handaxe (1d6 Thrown)"
+    },
+    {
+      "item_id": 64,
+      "name": "Short Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "thrown"
+      ],
+      "note": "Balanced throwing axe"
+    },
+    {
+      "item_id": 65,
+      "name": "Tomahawk",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "thrown"
+      ],
+      "note": "Heavy war tomahawk"
+    },
+    {
+      "item_id": 66,
+      "name": "Hammer",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Bludgeoning",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "Warhammer (-4AC, +2d6 vs Armored)"
+    },
+    {
+      "item_id": 67,
+      "name": "Bolt Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Lightning",
+      "crit_threshold": 20,
+      "props": [
+        "magic",
+        "heavy"
+      ],
+      "note": "Arcane thunder axe (MAG)"
+    },
+    {
+      "item_id": 68,
+      "name": "Killer Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Slashing",
+      "crit_threshold": 19,
+      "props": [
+        "heavy"
+      ],
+      "note": "Keen Greataxe (Crit 19-20)"
+    },
+    {
+      "item_id": 69,
+      "name": "Vengeance",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "Executioner's greataxe"
+    },
+    {
+      "item_id": 70,
+      "name": "Wolf Berg",
+      "category": "Axe",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy",
+        "thrown"
+      ],
+      "note": "Walhart's Conqueror Maul"
+    },
+    {
+      "item_id": 71,
+      "name": "Hauteclere",
+      "category": "Axe",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "Archanean Regalia Greataxe"
+    },
+    {
+      "item_id": 72,
+      "name": "Helswath",
+      "category": "Axe",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy",
+        "thrown"
+      ],
+      "note": "Holy Earth Greataxe"
+    },
+    {
+      "item_id": 73,
+      "name": "Armads",
+      "category": "Axe",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Lightning",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "Thunder Axe of Ostia"
+    },
+    {
+      "item_id": 74,
+      "name": "Ladle",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 4,
+      "damage_type": "Bludgeoning",
+      "crit_threshold": 20,
+      "props": [
+        "light"
+      ],
+      "note": "Improvised soup ladle"
+    },
+    {
+      "item_id": 75,
+      "name": "Imposing Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 76,
+      "name": "Volant Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "thrown"
+      ],
+      "note": "Anti-flier throwing axe"
+    },
+    {
+      "item_id": 77,
+      "name": "Glass Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 78,
+      "name": "Superior Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 79,
+      "name": "Titania's Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 80,
+      "name": "Orsin's Hatchet",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "light",
+        "thrown"
+      ],
+      "note": "Pugi throwing hatchet"
+    },
+    {
+      "item_id": 81,
+      "name": "Hector's Axe",
+      "category": "Axe",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Slashing",
+      "crit_threshold": 19,
+      "props": [
+        "heavy"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 82,
+      "name": "Bronze Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "light"
+      ],
+      "note": "5e Shortbow (1d6 DEX)"
+    },
+    {
+      "item_id": 83,
+      "name": "Iron Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex"
+      ],
+      "note": "5e Longbow (1d8 DEX)"
+    },
+    {
+      "item_id": 84,
+      "name": "Steel Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex"
+      ],
+      "note": "Recurve warbow (1d8 DEX)"
+    },
+    {
+      "item_id": 85,
+      "name": "Silver Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "heavy"
+      ],
+      "note": "Heavy masterwork bow (1d10 DEX)"
+    },
+    {
+      "item_id": 86,
+      "name": "Brave Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "brave"
+      ],
+      "note": "Twin-volley bow"
+    },
+    {
+      "item_id": 87,
+      "name": "Blessed Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Radiant",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex"
+      ],
+      "note": "Consecrated bow"
+    },
+    {
+      "item_id": 88,
+      "name": "Killer Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 19,
+      "props": [
+        "ranged_dex"
+      ],
+      "note": "Keen Bow (Crit 19-20 DEX)"
+    },
+    {
+      "item_id": 89,
+      "name": "Longbow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "heavy"
+      ],
+      "note": "Extended-range sniper bow (2-3)"
+    },
+    {
+      "item_id": 90,
+      "name": "Astra",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex"
+      ],
+      "note": "Starlight warbow"
+    },
+    {
+      "item_id": 91,
+      "name": "Parthia",
+      "category": "Bow",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Fire",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "heavy"
+      ],
+      "note": "Archanean Regalia Flame Bow"
+    },
+    {
+      "item_id": 92,
+      "name": "Yewfelle",
+      "category": "Bow",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "heavy"
+      ],
+      "note": "Holy Bow of Ullr"
+    },
+    {
+      "item_id": 93,
+      "name": "Nidhogg",
+      "category": "Bow",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "heavy"
+      ],
+      "note": "Serpent Regalia Bow"
+    },
+    {
+      "item_id": 94,
+      "name": "Double Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "heavy"
+      ],
+      "note": "Tellius sniper bow (2-3)"
+    },
+    {
+      "item_id": 95,
+      "name": "Slack Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 4,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "light"
+      ],
+      "note": "Unstrung practice bow"
+    },
+    {
+      "item_id": 96,
+      "name": "Towering Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 97,
+      "name": "Underdog Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 98,
+      "name": "Glass Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "heavy"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 99,
+      "name": "Superior Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "heavy"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 100,
+      "name": "Wolt's Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 101,
+      "name": "Innes' Bow",
+      "category": "Bow",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Piercing",
+      "crit_threshold": 20,
+      "props": [
+        "ranged_dex",
+        "heavy"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 102,
+      "name": "Fire",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Fire",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Fire Bolt cantrip"
+    },
+    {
+      "item_id": 103,
+      "name": "Elfire",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Fire",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Empowered Fire Bolt"
+    },
+    {
+      "item_id": 104,
+      "name": "Arcfire",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Fire",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Scorching Flame"
+    },
+    {
+      "item_id": 105,
+      "name": "Bolganone",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 8,
+      "damage_type": "Fire",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Volcanic eruption"
+    },
+    {
+      "item_id": 106,
+      "name": "Valflame",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 8,
+      "damage_type": "Fire",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Legendary Solar Flame"
+    },
+    {
+      "item_id": 107,
+      "name": "Thunder",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Lightning",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Shocking arc"
+    },
+    {
+      "item_id": 108,
+      "name": "Elthunder",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Lightning",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Lightning bolt"
+    },
+    {
+      "item_id": 109,
+      "name": "Arcthunder",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Lightning",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "High-voltage arc"
+    },
+    {
+      "item_id": 110,
+      "name": "Thoron",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 8,
+      "damage_type": "Lightning",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Peerless thunderbeam"
+    },
+    {
+      "item_id": 111,
+      "name": "Mj\u00f6lnir",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 8,
+      "damage_type": "Lightning",
+      "crit_threshold": 19,
+      "props": [
+        "magic"
+      ],
+      "note": "Legendary Storm Tome (Crit 19-20)"
+    },
+    {
+      "item_id": 112,
+      "name": "Wind",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Force",
+      "crit_threshold": 20,
+      "props": [
+        "magic",
+        "light"
+      ],
+      "note": "Gale blade (Flier Slayer)"
+    },
+    {
+      "item_id": 113,
+      "name": "Elwind",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Force",
+      "crit_threshold": 20,
+      "props": [
+        "magic",
+        "light"
+      ],
+      "note": "Cutting wind (Flier Slayer)"
+    },
+    {
+      "item_id": 114,
+      "name": "Arcwind",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Force",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Tempest gale (Flier Slayer)"
+    },
+    {
+      "item_id": 115,
+      "name": "Rexcalibur",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Force",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Cyclone tome (Flier Slayer)"
+    },
+    {
+      "item_id": 116,
+      "name": "Forseti",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 8,
+      "damage_type": "Force",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Holy Wind of Forseti"
+    },
+    {
+      "item_id": 117,
+      "name": "Excalibur",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Force",
+      "crit_threshold": 19,
+      "props": [
+        "magic"
+      ],
+      "note": "Keen Wind Tome (Crit 19-20)"
+    },
+    {
+      "item_id": 118,
+      "name": "Book of Naga",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 8,
+      "damage_type": "Radiant",
+      "crit_threshold": 19,
+      "props": [
+        "magic"
+      ],
+      "note": "Divine Dragon-Bane Radiant Tome"
+    },
+    {
+      "item_id": 119,
+      "name": "Flux",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Necrotic",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Eldritch hex"
+    },
+    {
+      "item_id": 120,
+      "name": "Nosferatu",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Necrotic",
+      "crit_threshold": 20,
+      "props": [
+        "magic",
+        "drain"
+      ],
+      "note": "Vampiric Touch (life drain)"
+    },
+    {
+      "item_id": 121,
+      "name": "Ruin",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Necrotic",
+      "crit_threshold": 18,
+      "props": [
+        "magic"
+      ],
+      "note": "Dark Ruin (Crit 18-20!)"
+    },
+    {
+      "item_id": 122,
+      "name": "Waste",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Necrotic",
+      "crit_threshold": 20,
+      "props": [
+        "magic",
+        "brave"
+      ],
+      "note": "Twin dark barrage"
+    },
+    {
+      "item_id": 123,
+      "name": "Goetia",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 8,
+      "damage_type": "Necrotic",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Abyssal dark magic"
+    },
+    {
+      "item_id": 124,
+      "name": "Grima's Truth",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Necrotic",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Fell Dragon's curse"
+    },
+    {
+      "item_id": 125,
+      "name": "Mire",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Necrotic",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Siege dark artillery (3-10)"
+    },
+    {
+      "item_id": 126,
+      "name": "Dying Blaze",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Fire",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 127,
+      "name": "Micaiah's Pyre",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Fire",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 128,
+      "name": "Superior Jolt",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 8,
+      "damage_type": "Lightning",
+      "crit_threshold": 19,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 129,
+      "name": "Katarina's Bolt",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Lightning",
+      "crit_threshold": 19,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 130,
+      "name": "Wilderwind",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Force",
+      "crit_threshold": 19,
+      "props": [
+        "magic",
+        "light"
+      ],
+      "note": "Keen whirlwind"
+    },
+    {
+      "item_id": 131,
+      "name": "Celica's Gale",
+      "category": "Tome",
+      "dice_count": 1,
+      "dice_sides": 6,
+      "damage_type": "Force",
+      "crit_threshold": 20,
+      "props": [
+        "magic",
+        "light",
+        "brave"
+      ],
+      "note": "Twin wind strike"
+    },
+    {
+      "item_id": 132,
+      "name": "Aversa's Night",
+      "category": "Tome",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Necrotic",
+      "crit_threshold": 20,
+      "props": [
+        "magic",
+        "drain"
+      ],
+      "note": "Greater Vampiric Touch"
+    },
+    {
+      "item_id": 133,
+      "name": "Heal",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 134,
+      "name": "Mend",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 135,
+      "name": "Physic",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 136,
+      "name": "Recover",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 137,
+      "name": "Fortify",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 138,
+      "name": "Goddess Staff",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 139,
+      "name": "Rescue",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 140,
+      "name": "Ward",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 141,
+      "name": "Hammerne",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 142,
+      "name": "Kneader",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 143,
+      "name": "Balmwood Staff",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 144,
+      "name": "Catharsis",
+      "category": "Staff",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": ""
+    },
+    {
+      "item_id": 145,
+      "name": "Dragonstone",
+      "category": "Stone",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Force",
+      "crit_threshold": 20,
+      "props": [],
+      "note": "Dragon breath & claws"
+    },
+    {
+      "item_id": 146,
+      "name": "Dragonstone+",
+      "category": "Stone",
+      "dice_count": 2,
+      "dice_sides": 6,
+      "damage_type": "Force",
+      "crit_threshold": 20,
+      "props": [],
+      "note": "Elder Dragon breath"
+    },
+    {
+      "item_id": 147,
+      "name": "Beaststone",
+      "category": "Stone",
+      "dice_count": 1,
+      "dice_sides": 8,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "finesse"
+      ],
+      "note": "Agile Taguel claws (Finesse)"
+    },
+    {
+      "item_id": 148,
+      "name": "Beaststone+",
+      "category": "Stone",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Slashing",
+      "crit_threshold": 20,
+      "props": [
+        "finesse"
+      ],
+      "note": "Apex Taguel fangs (Finesse)"
+    },
+    {
+      "item_id": 149,
+      "name": "Blighted Claws",
+      "category": "Stone",
+      "dice_count": 1,
+      "dice_sides": 10,
+      "damage_type": "Necrotic",
+      "crit_threshold": 20,
+      "props": [],
+      "note": "Risen claws"
+    },
+    {
+      "item_id": 150,
+      "name": "Blighted Talons",
+      "category": "Stone",
+      "dice_count": 1,
+      "dice_sides": 12,
+      "damage_type": "Necrotic",
+      "crit_threshold": 20,
+      "props": [
+        "heavy"
+      ],
+      "note": "Entombed talons"
+    },
+    {
+      "item_id": 151,
+      "name": "Expiration",
+      "category": "Stone",
+      "dice_count": 2,
+      "dice_sides": 8,
+      "damage_type": "Necrotic",
+      "crit_threshold": 20,
+      "props": [
+        "magic"
+      ],
+      "note": "Grima's Fell Breath"
+    },
+    {
+      "item_id": 152,
+      "name": "Vulnerary",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 153,
+      "name": "Concoction",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 154,
+      "name": "Elixir",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 155,
+      "name": "Pure Water",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 156,
+      "name": "HP Tonic",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 157,
+      "name": "Strength Tonic",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 158,
+      "name": "Magic Tonic",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 159,
+      "name": "Skill Tonic",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 160,
+      "name": "Speed Tonic",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 161,
+      "name": "Luck Tonic",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 162,
+      "name": "Defense Tonic",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 163,
+      "name": "Resistance Tonic",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 164,
+      "name": "Door Key",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 165,
+      "name": "Chest Key",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 166,
+      "name": "Master Key",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 167,
+      "name": "Seraph Robe",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 168,
+      "name": "Energy Drop",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 169,
+      "name": "Spirit Dust",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 170,
+      "name": "Secret Book",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 171,
+      "name": "Speedwing",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 172,
+      "name": "Goddess Icon",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 173,
+      "name": "Dracoshield",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 174,
+      "name": "Talisman",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 175,
+      "name": "Naga's Tear",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 176,
+      "name": "Boots",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 177,
+      "name": "Arms Scroll",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 178,
+      "name": "Master Seal",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 179,
+      "name": "Second Seal",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 180,
+      "name": "Bullion (S)",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 181,
+      "name": "Bullion (M)",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 182,
+      "name": "Bullion (L)",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 183,
+      "name": "Sweet Tincture",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 184,
+      "name": "Gaius's Confect",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 185,
+      "name": "Kris's Confect",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 186,
+      "name": "Tiki's Tear",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 187,
+      "name": "Seed of Trust",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 188,
+      "name": "Reeking Box",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 189,
+      "name": "Rift Door",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 190,
+      "name": "Supreme Emblem",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 191,
+      "name": "IID_\u4e88\u7d04\uff10\uff11",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 192,
+      "name": "IID_\u4e88\u7d04\uff10\uff12",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 193,
+      "name": "IID_\u4e88\u7d04\uff10\uff13",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 194,
+      "name": "IID_\u4e88\u7d04\uff10\uff14",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 195,
+      "name": "IID_\u4e88\u7d04\uff10\uff15",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 196,
+      "name": "IID_\u4e88\u7d04\uff10\uff16",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 197,
+      "name": "IID_\u4e88\u7d04\uff10\uff17",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 180,
+      "name": "1,000 Gold",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 180,
+      "name": "3,000 Gold",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 181,
+      "name": "5,000 Gold",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    },
+    {
+      "item_id": 181,
+      "name": "7,000 Gold",
+      "category": "Item",
+      "dice_count": 0,
+      "dice_sides": 0,
+      "damage_type": "None",
+      "crit_threshold": 20,
+      "props": [],
+      "note": ""
+    }
+  ]
+}

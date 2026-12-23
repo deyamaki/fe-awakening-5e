@@ -1,0 +1,89 @@
+---
+doc_type: backlog
+pillar: core
+status: active
+updated: 2026-12-23
+tags:
+  - backlog
+  - tails
+  - bugs
+  - balance
+  - design
+---
+
+# Backlog & Playtest "Tails"
+
+Running checklist of bugs, quirks, balance questions, and BG3-parity features noticed during playtesting that need to be addressed, investigated, or decided.
+
+---
+
+## Bugs & Glitches
+
+- [ ] **Battle forecast 1-frame static number flash:** After selecting a move/attack, the battle forecast still briefly flashes a static vanilla/old number on the last frame right before transitioning into battle.
+- [ ] **Delinked / adjacent linked-attack unit return edge case:** When pair-attacking with delinked (adjacent) units, it can still happen that the unit that moves into position to attack with another unit does not get moved back to where they originally were. *(Investigate whether a remaining non-OA case—e.g., `f_00197318` / `f_002CBC3C` or `g_fpos` overwrite—leaves an adjacent support unit displaced.)*
+- [ ] **Close-range magic Disadvantage timing:** Figure out when you have Disadvantage or not with magic up close—currently seems to only activate once the ring is activated / inconsistently triggers.
+- [x] **Healing item calculation & uses:** Fixed broken `f_002EBEF4` `ItemData*` offset (`*(proc + 0x30)` instead of `ctx->r[1]`) so map potions actually roll 5e dice instead of vanilla flat `10 HP`; tuned to BG3 dice & uses: Vulnerary (`2d4+2`, 2 uses), Concoction (`4d4+4`, 1 use), Elixir (`8d4+8`, 1 use). *(2026-12-22)*
+- [ ] **Pair-Up -> Switch extra-action exploit:** Keep unit action state consistent across Pair-Up & Switch—currently you can spend both actions on a unit, Pair Up onto a fresh unit, Switch to the fresh unit, and attack again. Needs strict shared/consistent turn-state rules so it can't be exploited.
+
+---
+
+## Action Economy, Movement & Controls
+
+- [x] **Make Pair Up a Main Action:** Changed `FE5E_MIND_PAIR_UP` to `FE5E_COST_ACTION` (`fe5e_actions_classify_mind`, `f_001DC308`, `f_00177ED4`). *(2026-12-22)*
+  - **Open design checks (deferred for playtest feel):**
+    - Switch transferring `Dash` (`Dash -> Pair Up -> Switch`)—intentionally left active for now; revisit after playtesting.
+- [x] **Cancelable Additive Dash (commit on movement, not click):** Clicking `Dash` enters additive `+base Move` preview (`remaining + base`, working even at `0m` left after fixing `f_00160034` Free-Movement double-charge) without spending the Action until movement is confirmed; pressing `B` refunds cleanly. *(2026-12-22)*
+- [x] **Single-screen multi-level Camp Catch-Up (`[Y]`):** Replaced level-by-level `ExpProc` chaining with single-batch multi-level roll-up inside `f_003CE670` (`f_0027D230` exact growths per level + `f_002D0F14`/`f_002D0DE8`/`f_002D0DD0` intermediate class skill learning so zero skills are skipped). *(2026-12-22)*
+- [ ] **Dash & depleting movement resource model:** Clarify and solidify how `Dash` interacts with movement as a continuously depleting pool (split movement before/after Dash, undo/cancel, remaining movement display).
+- [ ] **Move without pressing Wait / new way to access menu:** Be able to move freely and finish/commit positioning without always having to hit `Wait`, plus design a cleaner way to open/access the unit command menu.
+- [ ] **Free-placement `Separate` circle:** `Separate` should display a continuous placement circle so you can drop your paired unit anywhere within range instead of snapping to 4 cardinal grid tiles.
+
+---
+
+## Combat, Weapons & Balance
+
+- [ ] **HP scaling & AI damage retuning:** Retune AI to match actual 5e damage output, and decide final HP scaling curve: static `60%` HP reduction vs. flat `-8 HP` vs. a hybrid early/mid/late-game scaling curve.
+- [ ] **Threatened ranged Disadvantage rule check:** If you are Threatened in melee as a ranged user and attack a *different* enemy, you currently get Disadvantage (strict 5e/BG3 RAW)—decide whether to keep it that way or relax it for non-threatening targets.
+- [x] **El-tier & Arc-tier spell tuning:** Kept boosted El-tier dice (`Elfire 1d10`, `Elthunder 1d10`, `Elwind 1d8`), added **`+1` Hit** to El-tier tomes (`+1` Hit total) and **`+2` Hit / `+1` Dmg** to Arc-tier tomes (`Arcfire`/`Arcthunder`/`Arcwind`, capped to **20 uses**). *(2026-12-22)*
+- [ ] **Weapon Proficiency `+` sub-tiers (`E / E+ / D / D+ ...`):** Add `+` tiers to weapon proficiency to pace progression cleanly—the base letter rank unlocks equipping the weapon tier, while the `+` rank grants the bonus roll/attack modifier. *(Full architecture & implementation blueprint saved for next session: [[07-Roadmap/Weapon-Proficiency-Plus-Tiers-Design]] — includes `JobData+0x54` effective WEXP fix, `f_001F27A8` `+` badge hook, and `f_003CDCD4`/`f_003CE188` `+` rank-up toasts.)*
+- [x] **Healing item use nerfs:** Vulnerary -> 2 uses (`2d4+2`), Concoction -> 1 use (`4d4+4`), Elixir -> 1 use (`8d4+8`), with live inventory clamping for existing saves. *(2026-12-22)*
+- [x] **Bounded 5e Weapon Forging & Forge UI (hooks #114–#119):** Nerfed forging to `4` total pips (`Mt` max `3` = `+1..+3` Dmg, `Hit` max `2` = `+1..+2` Hit or Save DC, `Crit` max `2` = `-1..-2` Crit Range floored at `17–20`, `0` on Save Spells) and **`3x` gold cost per stage** (`f_0026BCE0`), wired forged deltas into all 5e combat rolls/tooltips/forecast, and updated the Forge menu to display live 5e dice/bonus/Crit% and capped pip bars. *(2026-12-22 — tune `FE5E_FORGE_MAX_*_PIPS` / `FE5E_FORGE_COST_MULT` in `include/fe5e_types.h` if needed after playtesting!)*
+
+---
+
+## Skills, Auras & Supports
+
+- [x] **Ring-based "adjacent ally" skills (e.g. Solidarity):** Upgraded both 5e combat (`fe5e_compute_ring_auras()` for Solidarity/Charm/Demoiselle/Hex/Anathema/Tantivy/Focus on `1.50u`/`3.50u` rings) and vanilla Awakening triggers (`f_0027244C` Dual-Strike partner ring & `f_002AECCC` BattleAura Euclidean ring distance). *(2026-12-22)*
+- [x] **25 5e Combat Passive Skills + Tooltips + Live Dual-Screen Reflection:** Implemented 5e bounded rules (`fe5e_compute_passive_skills()`), exact `MRSID_H_*` tooltips, Top-Right Battle Forecast breakdown (`Breaker`, `Skills:`, `Enemy Skills:`), and live Bottom-Screen Unit Stat Sheet reflection (including live Ring Auras for Player & Enemy) for Gamble (`-2` Hit / `+1d6` Dmg), Weapon Faires (`+2` Dmg), Weapon Breakers (`Adv`/`Dis`), Hit+20, Avoid+10, Outdoor/Indoor Fighter, Patience/Prescience, Underdog, Odd/Even Rhythm, Quick/Slow Burn, Lucky Seven, Zeal, and Wrath. *(2026-12-22)*
+- [ ] **Harder Support gain + Support EXP progress bar:** Slow down Support rank acquisition so ranks feel earned, and add a visible bar/meter showing Support EXP progress toward the next rank.
+
+---
+
+## BG3 Parity Features to Design & Implement
+
+- [ ] **Death Saving Throws & Downed revive:** Dropping to `0 HP` triggers Downed state + Death Saving Throws (1 more hit = permanent death), and an ally using `Help` revives the unit at `1 HP` with only their Bonus Action left. *(Full architecture & implementation blueprint saved for next session: [[07-Roadmap/BG3-Downed-and-Death-Saves-Design]] — uses a "1 HP Proxy + Downed Registry" reusing existing combat, initiative, 3D ring, and `Dash`/`Disengage` menu-injection hooks.)*
+- [ ] **Jump, Shove & Throw (+ Unit Weight system?):** Consider implementing `Jump`, `Shove`, and `Throw`, and decide whether units should have a Weight stat affecting push/throw distance, knockback, or movement interactions.
+- [ ] **Thief Sneak Attack / Flanking (behind-attack Advantage):** Decide whether Thieves/Assassins get 5e **Sneak Attack** bonus dice and/or Advantage when attacking from behind/flanking.
+
+---
+
+## Visuals & Tactical Feedback
+
+- [x] **Overworld HUD cleanup (pass 1 — Action strip):** Removed the top-left `RND # | YOUR TURN` header colliding with the terrain pill, switched the `ACT / BNS / RCT / MOV` strip (and `OA RISK!` warning) to Awakening's smaller `UI_S` font (`Font::SetStyle(3)`), fixed `RCT`/`MOV` spacing via native `f_00302408` width measurement, and right-aligned it in the bottom-right corner of the top screen. *(2026-12-22)*
+- [x] **Full Battle Forecast cleanup (pass 2 — Top-Right Roll Breakdown & Stat Sheet cleanup):** Removed the unused right-side Enemy forecast profile in Full View (`f_001FD9B0` / `f_00416854`, hooks #109–#113), fixed the 1-frame target-switch pop-in (removed fragile `g_in_top_fc` gate in favor of pure LR gating), replaced the clipped bottom-left abbreviations with a clean, shadowed, grouped plain-English 5e Roll Breakdown in `UI_S` starting from the top-right corner, and removed the overlapping bottom-screen `5e:` Pair-Up tag under `Avo`. *(2026-12-22)*
+- [x] **Pair-Up Preview cleanup (pass 3 — Top-Left `UI_S`):** Moved `f_001FE5B8` 5e Pair-Up preview text to the open top-left corner in shadowed `UI_S` (`Font::SetStyle(3)`) with separate rows (`[Role Rank]`, `Dmg`, `Hit`, `AC` with conditional `->`, `DS/DG`), eliminating collision with the bottom-right Action HUD. *(2026-12-22)*
+- [x] **Bottom-Screen Unit Stat Sheet cleanup (pass 4 — Labels, Fit, Meters & Live Tooltips):** Relabeled `Hit` -> `Bns` and `Avo` -> `AC`, fixed `1d10`/`1d12`/`DC14` clipping via `UI_S` auto-fit, replaced grid Mov integer under the boot icon with exact max meters (`7.5m`, `10.5m`), and fixed stale/clobbered `Atk`/`Bns`/`Crit`/`AC`/`Mov` tap tooltips using dedicated live-refreshed guest buffer slots (`0..4`) for both Player and Enemy units. *(2026-12-22)*
+- [ ] **Broader UI polish & concise open-source text pass (both screens):** Continue cleaning up HUD copy, labels, and layout across top and bottom screens so all mod text is concise, self-explanatory, and release-ready.
+- [ ] **OA indicator arrow instead of circle:** Replace/augment the red OA circle with a directional arrow/arc following the player's shadow to clearly indicate which enemy will strike them if they move along that path.
+- [ ] **Cleaner Danger Zones + Target Lines:** Polish the new obstacle-wrapping Danger Zone visuals to look cleaner/crisper, and consider adding BG3/Three-Houses-style **enemy target lines** showing who active enemies intend to threaten/attack.
+
+---
+
+## Open-Source GitHub Release Checklist (Pre-Publish)
+
+- [x] **Portability pass (~8 hardcoded `/home/<user>/...` paths):** Replaced all hardcoded user paths in `scripts/build_mod.py`, `scripts/fe5e_launcher.py`, `src/core/fe5e_debug.c`, `scripts/extract_rom.py`, `scripts/make_elf.py`, `scripts/map_codebase.py`, `scripts/run_mod.sh`, and `vault/` with `Path.home()`, relative paths, env vars (`FE5E_ROM`, `FE5E_ZAKURO`, `FE5E_RECOMP_DIR`, `FE5E_VANILLA_SO`, `FE5E_HD_TEXTURES`, `FE5E_WEAPONS_JSON`), and optional gitignored `.fe5e.local.json`; hardened `.gitignore` against `.3ds`/`.cia`/`.so`/`.elf`/`.sav`/`codeXXX.c`. *(2026-12-22)*
+- [x] **Git history audit:** Verified entire git history contains zero ROMs, RomFS/ExeFS dumps, `.so`/`.elf` binaries, saves, or `codeXXX.c` chunks (100% clean-room source-only history; added permanent copyright & portability invariants to `vault/09-Agent-Context.md`). *(2026-12-22)*
+- [x] **`README.md` + `LICENSE` (The Unlicense) + cross-platform installer (`setup.py` / `setup.bat`):** Added installation-focused `README.md` referencing `Zelkin1/fe-awakening-recomp`, USA Rev 0 (`00040000000A0500`) vs. EUR coexistence note, Quick Setup (`setup.py` / `setup.bat` + double-click launcher) and DIY Manual Setup for Linux & Windows, clean-room Legal notices, `LICENSE` (The Unlicense / public domain), Windows `.dll` build support, and `#ifdef` XInput camera controls. *(2026-12-23)*
+- [x] **`RULES_GUIDE.md` (Vanilla Awakening → 5e/BG3 player & LLM guide):** Wrote exhaustive, code-verified `RULES_GUIDE.md` at repo root (linked from `README.md`) covering every implemented mechanic, formula, class tier, item/forge/potion/tome rule, aura, passive skill, initiative/action/OA rule, free movement, EXP rule, AI personality, and HUD glossary with zero hidden mechanics. *(2026-12-23)*
+- [ ] **EUR (`000400000009F100`) address-table port (optional/future):** Map the 119 hooked symbols and global offsets from USA Rev 0 (`00040000000A0500`) to EUR (`000400000009F100`) so users with an existing EUR `fe-awakening-recomp` cache don't need to recompile a USA dump.
+- [x] **Template cleanup:** Removed stray `um-rarecandy` and personal path references in `vault/_templates/component.md` and `vault/_templates/decision-adr.md`. *(2026-12-22)*

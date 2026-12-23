@@ -1,0 +1,39 @@
+# Extracted ROM data, dumps & backups (large / copyrighted — NEVER commit)
+extracted/
+backup/
+*.3ds
+*.cia
+*.cci
+*.cxi
+*.sav
+*.elf
+*.so
+*.dll
+code[0-9][0-9][0-9].c
+
+# Local per-machine path overrides & generated quick-launchers
+.fe5e.local.json
+Play-Awakening-5e.bat
+Play-Awakening-5e.sh
+
+# Self-contained local tools & Python virtualenv
+tools/
+.venv/
+
+# Build & reverse-engineering scratch/artifacts
+work/
+out/
+
+# Python caches
+__pycache__/
+*.pyc
+*.pyo
+
+# Editor / OS clutter
+.DS_Store
+*.swp
+*~
+
+# Obsidian workspace transient state
+vault/.obsidian/workspace.json
+vault/.obsidian/workspace-mobile.json
