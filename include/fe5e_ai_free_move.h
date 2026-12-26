@@ -87,6 +87,7 @@ typedef struct Fe5eAiTarget {
     float    melee_threat_radius; /* > 0 if hostile threatens melee OAs / BG3 Threatened */
     bool     has_reaction;        /* True if hostile still has its Reaction this round */
     bool     is_ranged_or_caster; /* True if target uses Bow, Tome, or Staff (prime pin/dive target!) */
+    bool     is_downed;           /* True if target is in BG3 Downed state (0 HP proxy) */
     /* Per-weapon expected tactical score (e.g. expected 5e damage + kill bonus) for slots 0..4.
      * Negative values mean this weapon cannot target this unit. */
     float    weapon_score[FE5E_AI_MAX_WEAPONS];
@@ -101,6 +102,7 @@ typedef struct Fe5eAiUnitContext {
     bool                   allow_disengage;           /* True if BG3 AI Disengage is available (actions_left > 0) */
     int                    actions_left;              /* Remaining Main Actions this turn (1 or 2 for Master Class) */
     bool                   kite_only_pass;            /* True on post-attack Split Movement reposition pass */
+    int                    downed_ai_mode;            /* 0=Tactical/Fair, 1=Ruthless, 2=Merciful */
     float                  start_wx;
     float                  start_wz;
     float                  mov_budget;                /* Continuous world units (0.0f for immobile bosses) */

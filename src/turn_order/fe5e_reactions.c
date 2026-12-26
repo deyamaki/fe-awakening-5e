@@ -73,11 +73,11 @@ bool fe5e_reactions_spend(Fe5eReactionTable *tbl, uint32_t unit_ptr) {
 float fe5e_reactions_weapon_reach(uint8_t weapon_type, int min_range, int max_range) {
     (void)max_range;
     /* Pure 5e / BG3 rule: Opportunity Attacks require a melee-capable weapon!
-     * Awakening weapon types:
-     *   0=Sword, 1=Lance, 2=Axe, 3=Bow, 4=Tome, 5=Staff, 6=Beaststone/Claw, 7=Dragonstone */
+     * Awakening ItemData+0x18 weapon types:
+     *   0=Sword, 1=Lance, 2=Axe, 3=Bow, 4=Tome, 5=Staff, 6=Dragonstone/Breath, 7=Beaststone, 8=Monster Claws */
     if (min_range != 1) return 0.0f;
     if (weapon_type == 0u || weapon_type == 1u || weapon_type == 2u ||
-        weapon_type == 6u || weapon_type == 7u) {
+        weapon_type == 6u || weapon_type == 7u || weapon_type == 8u) {
         return FE5E_REACH_MELEE_STD;
     }
     return 0.0f;

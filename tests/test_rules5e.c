@@ -1,7 +1,9 @@
 #include "fe5e_rules.h"
+#include "fe5e_throw.h"
 #include "fe5e_actions.h"
 #include "fe5e_ai_free_move.h"
 #include "fe5e_camera.h"
+#include "fe5e_downed.h"
 #include "fe5e_free_move.h"
 #include "fe5e_initiative.h"
 #include "fe5e_reactions.h"
@@ -204,36 +206,93 @@ int main(void) {
     Fe5eUnitSnapshot wyrm_user = chrom;
     wyrm_user.fe_str = 16;         /* +3 mod */
     wyrm_user.weapon_might = 8;    /* 1d8 */
-    wyrm_user.weapon_wexp = 16;    /* +0 ench */
-    wyrm_user.unit_weapon_wexp = 61; /* Rank B: +0 Atk, +2 Dmg */
+    wyrm_user.weapon_wexp = 16;    /* D-rank (+0 ench) */
+    wyrm_user.unit_weapon_wexp = 61; /* Rank B wielding D-rank Wyrmslayer -> D+ Mastery (+0 Atk, +1 Dmg) */
     wyrm_user.weapon_eff_mask = FE5E_EFF_DRAGON;
     Fe5eUnitSnapshot manakete = { .class_id = 68, .unit_type_mask = FE5E_EFF_DRAGON, .fe_def = 12, .fe_spd = 12 };
     Fe5eDamageProfile dp = fe5e_compute_damage_profile(&wyrm_user, &manakete);
-    /* 1d8 + 3d6 + (3 Str + 0 Ench + 2 Rank B = 5) => min 9, max 31, avg 20 */
-    assert(dp.base_dice.count == 1 && dp.base_dice.sides == 8 && dp.base_dice.bonus == 5);
+    /* 1d8 + 3d6 + (3 Str + 0 Ench + 1 D+ Mastery = 4) => min 8, max 30, avg 19 */
+    assert(dp.base_dice.count == 1 && dp.base_dice.sides == 8 && dp.base_dice.bonus == 4);
     assert(dp.slayer_dice_count == 3 && dp.slayer_dice_sides == 6);
-    assert(dp.min_dmg == 9 && dp.max_dmg == 31 && dp.avg_dmg == 20);
+    assert(dp.min_dmg == 8 && dp.max_dmg == 30 && dp.avg_dmg == 19);
 
-    /* Weapon Rank Mastery checks (C: +0/+1, B: +0/+2, A: +1/+3 — bounded accuracy retune) */
-    assert(fe5e_rank_atk_bonus(36) == 0 && fe5e_rank_dmg_bonus(36) == 1);
-    assert(fe5e_rank_atk_bonus(61) == 0 && fe5e_rank_dmg_bonus(61) == 2);
-    assert(fe5e_rank_atk_bonus(91) == 1 && fe5e_rank_dmg_bonus(91) == 3);
+    /* Weapon Rank '+' Sub-Tier & Tier-Matched Proficiency checks (Padded 201-WEXP Track, no E+) */
+    assert(fe5e_wexp_to_rank_tier(0)   == FE5E_WRANK_NONE   && strcmp(fe5e_rank_tier_label(FE5E_WRANK_NONE),   "-")  == 0);
+    assert(fe5e_wexp_to_rank_tier(1)   == FE5E_WRANK_E      && !fe5e_rank_tier_is_plus(FE5E_WRANK_E));
+    assert(fe5e_wexp_to_rank_tier(15)  == FE5E_WRANK_E      && strcmp(fe5e_rank_tier_label(FE5E_WRANK_E),      "E")  == 0);
+    assert(fe5e_wexp_to_rank_tier(16)  == FE5E_WRANK_D      && !fe5e_rank_tier_is_plus(FE5E_WRANK_D));
+    assert(fe5e_wexp_to_rank_tier(35)  == FE5E_WRANK_D);
+    assert(fe5e_wexp_to_rank_tier(36)  == FE5E_WRANK_D_PLUS && fe5e_rank_tier_is_plus(FE5E_WRANK_D_PLUS));
+    assert(fe5e_wexp_to_rank_tier(55)  == FE5E_WRANK_D_PLUS && strcmp(fe5e_rank_tier_label(FE5E_WRANK_D_PLUS), "D+") == 0);
+    assert(fe5e_wexp_to_rank_tier(56)  == FE5E_WRANK_C      && !fe5e_rank_tier_is_plus(FE5E_WRANK_C));
+    assert(fe5e_wexp_to_rank_tier(80)  == FE5E_WRANK_C);
+    assert(fe5e_wexp_to_rank_tier(81)  == FE5E_WRANK_C_PLUS && fe5e_rank_tier_is_plus(FE5E_WRANK_C_PLUS));
+    assert(fe5e_wexp_to_rank_tier(105) == FE5E_WRANK_C_PLUS && strcmp(fe5e_rank_tier_label(FE5E_WRANK_C_PLUS), "C+") == 0);
+    assert(fe5e_wexp_to_rank_tier(106) == FE5E_WRANK_B      && !fe5e_rank_tier_is_plus(FE5E_WRANK_B));
+    assert(fe5e_wexp_to_rank_tier(135) == FE5E_WRANK_B);
+    assert(fe5e_wexp_to_rank_tier(136) == FE5E_WRANK_B_PLUS && fe5e_rank_tier_is_plus(FE5E_WRANK_B_PLUS));
+    assert(fe5e_wexp_to_rank_tier(165) == FE5E_WRANK_B_PLUS && strcmp(fe5e_rank_tier_label(FE5E_WRANK_B_PLUS), "B+") == 0);
+    assert(fe5e_wexp_to_rank_tier(166) == FE5E_WRANK_A      && !fe5e_rank_tier_is_plus(FE5E_WRANK_A));
+    assert(fe5e_wexp_to_rank_tier(200) == FE5E_WRANK_A);
+    assert(fe5e_wexp_to_rank_tier(201) == FE5E_WRANK_A_PLUS && fe5e_rank_tier_is_plus(FE5E_WRANK_A_PLUS));
+    assert(strcmp(fe5e_rank_tier_label(FE5E_WRANK_A_PLUS), "A+") == 0);
 
-    /* BG3 Bounded Accuracy check: Promoted Lv10 Silver Axe (STR22 SKL18 RankA) = +11 vs AC17 -> 75% Norm, 56% Dis! */
+    /* Disjoint vanilla <-> padded weapon req_wexp idempotence */
+    assert(fe5e_remap_vanilla_wexp_threshold(1)   == FE5E_WEXP_E);
+    assert(fe5e_remap_vanilla_wexp_threshold(16)  == FE5E_WEXP_D);
+    assert(fe5e_remap_vanilla_wexp_threshold(36)  == FE5E_WEXP_C && fe5e_remap_vanilla_wexp_threshold(56)  == FE5E_WEXP_C);
+    assert(fe5e_remap_vanilla_wexp_threshold(61)  == FE5E_WEXP_B && fe5e_remap_vanilla_wexp_threshold(106) == FE5E_WEXP_B);
+    assert(fe5e_remap_vanilla_wexp_threshold(91)  == FE5E_WEXP_A && fe5e_remap_vanilla_wexp_threshold(166) == FE5E_WEXP_A);
+    /* PersonData+0x3E character starting WEXP remapping (Lon'qu C=36->56, Frederick B=61->106, Say'ri A=91->166) */
+    assert(fe5e_remap_vanilla_person_wexp(0)  == 0);
+    assert(fe5e_remap_vanilla_person_wexp(1)  == FE5E_WEXP_E);
+    assert(fe5e_remap_vanilla_person_wexp(10) == 10);
+    assert(fe5e_remap_vanilla_person_wexp(16) == FE5E_WEXP_D);
+    assert(fe5e_remap_vanilla_person_wexp(26) == 26); /* Mid-D stays in D, never falsely jumps to D+ */
+    assert(fe5e_remap_vanilla_person_wexp(36) == FE5E_WEXP_C); /* Lon'qu C Sword -> 56 (can wield Killing Edge!) */
+    assert(fe5e_remap_vanilla_person_wexp(46) == 66);          /* Mid-C preserves +10 inside C (56..80) */
+    assert(fe5e_remap_vanilla_person_wexp(61) == FE5E_WEXP_B); /* B -> 106 */
+    assert(fe5e_remap_vanilla_person_wexp(76) == 121);         /* Mid-B preserves +15 inside B (106..135) */
+    assert(fe5e_remap_vanilla_person_wexp(91) == FE5E_WEXP_A); /* A -> 166 */
+
+    /* Tier-Matched Proficiency: base letter equips with +0 mastery; weapon's own '+' unlocks mastery! */
+    assert(fe5e_rank_atk_bonus_ex(15, 1)    == 0 && fe5e_rank_dmg_bonus_ex(15, 1)    == 0); /* E Bronze: no E+ */
+    assert(fe5e_rank_atk_bonus_ex(16, 16)   == 0 && fe5e_rank_dmg_bonus_ex(16, 16)   == 0); /* D Iron: unlocked, +0 */
+    assert(fe5e_rank_atk_bonus_ex(36, 16)   == 0 && fe5e_rank_dmg_bonus_ex(36, 16)   == 1); /* D+ Iron: +0/+1 */
+    assert(fe5e_rank_atk_bonus_ex(56, 56)   == 0 && fe5e_rank_dmg_bonus_ex(56, 56)   == 0); /* C Steel: unlocked, +0 */
+    assert(fe5e_rank_atk_bonus_ex(56, 16)   == 0 && fe5e_rank_dmg_bonus_ex(56, 16)   == 1); /* C Iron: D+ mastered! */
+    assert(fe5e_rank_atk_bonus_ex(81, 56)   == 0 && fe5e_rank_dmg_bonus_ex(81, 56)   == 2); /* C+ Steel: +0/+2 */
+    assert(fe5e_rank_atk_bonus_ex(106, 106) == 0 && fe5e_rank_dmg_bonus_ex(106, 106) == 0); /* B Silver: unlocked, +0 */
+    assert(fe5e_rank_atk_bonus_ex(136, 106) == 1 && fe5e_rank_dmg_bonus_ex(136, 106) == 2); /* B+ Silver: +1/+2 */
+    assert(fe5e_rank_atk_bonus_ex(166, 166) == 0 && fe5e_rank_dmg_bonus_ex(166, 166) == 0); /* A Brave: unlocked, +0 */
+    assert(fe5e_rank_atk_bonus_ex(201, 166) == 1 && fe5e_rank_dmg_bonus_ex(201, 166) == 3); /* A+ Brave: +1/+3 */
+    /* Signature Prf tier mapping (Falchion/Rapier=D, Parallel=B, Exalted=A, Bronze=E) */
+    assert(fe5e_weapon_effective_req_wexp(1, 1)  == FE5E_WEXP_E);
+    assert(fe5e_weapon_effective_req_wexp(10, 1) == FE5E_WEXP_D);
+    assert(fe5e_weapon_effective_req_wexp(15, 1) == FE5E_WEXP_D);
+    assert(fe5e_weapon_effective_req_wexp(17, 1) == FE5E_WEXP_B);
+    assert(fe5e_weapon_effective_req_wexp(16, 1) == FE5E_WEXP_A);
+    /* Legacy 1-arg wrappers reflect highest unlocked '+' tier */
+    assert(fe5e_rank_atk_bonus(36)  == 0 && fe5e_rank_dmg_bonus(36)  == 1);
+    assert(fe5e_rank_atk_bonus(81)  == 0 && fe5e_rank_dmg_bonus(81)  == 2);
+    assert(fe5e_rank_atk_bonus(136) == 1 && fe5e_rank_dmg_bonus(136) == 2);
+    assert(fe5e_rank_atk_bonus(201) == 1 && fe5e_rank_dmg_bonus(201) == 3);
+
+    /* BG3 Bounded Accuracy check: Promoted Lv10 Silver Axe (STR22 SKL18 RankA -> B+ Mastery +1) = +11 vs AC17 -> 75% Norm, 56% Dis! */
     Fe5eUnitSnapshot cordelia = {
         .level = 10, .is_promoted = 1, .class_id = 47,
         .fe_str = 22, .fe_skl = 18, .weapon_id = 61, .weapon_might = 15,
-        .weapon_wexp = 61, .unit_weapon_wexp = 91
+        .weapon_wexp = FE5E_WEXP_B, .unit_weapon_wexp = FE5E_WEXP_A
     };
     int32_t cord_atk = fe5e_compute_attack_bonus(&cordelia);
     assert(cord_atk == 11);
     assert(fe5e_calc_hit_chance_pct(cord_atk, 17, FE5E_ROLL_NORMAL) == 75);
     assert(fe5e_calc_hit_chance_pct(cord_atk, 17, FE5E_ROLL_DISADVANTAGE) == 56);
 
-    /* Crit rolls double BOTH base dice and Slayer dice (2d8 + 6d6 + 5 => range [13..57]) */
+    /* Crit rolls double BOTH base dice and Slayer dice (2d8 + 6d6 + 4 => range [12..56]) */
     for (int i = 0; i < 200; ++i) {
         int32_t cd = fe5e_roll_damage_profile(&rng, &dp, true);
-        assert(cd >= 13 && cd <= 57);
+        assert(cd >= 12 && cd <= 56);
     }
 
     /* Killing Edge (weapon_crit=30) crits on a rolled 19! */
@@ -699,14 +758,14 @@ int main(void) {
         /* Explicit Wait -> ends turn immediately! */
         assert(fe5e_actions_consume(robin, FE5E_COST_END_TURN, 3, 5, false, false) == true);
 
-        /* Pair-Up Switch transfers spent Action/Bonus/Mov cleanly to new lead */
+        /* Pair-Up Switch transfers spent Action/Bonus/Mov cleanly without granting free Mov from higher-Mov partner */
         Fe5eUnitActionState *lissa = fe5e_actions_begin_turn(&at, 0x3003u, 5);
-        assert(!fe5e_actions_consume(lissa, FE5E_COST_BONUS, 2, 5, false, false)); /* Physic + 2 Mov */
+        assert(!fe5e_actions_consume(lissa, FE5E_COST_BONUS, 2, 5, false, false)); /* Physic + 2 Mov -> 3 left */
         fe5e_actions_transfer_switch(&at, 0x3003u, 0x3004u, 7); /* Switch to Frederick (Mov 7) */
         assert(fe5e_actions_find(&at, 0x3003u) == NULL);
         Fe5eUnitActionState *fred = fe5e_actions_find(&at, 0x3004u);
-        assert(fred != NULL && fred->actions_left == 1u && fred->bonus_actions_left == 0u && fred->mov_spent == 2);
-        assert(fe5e_actions_remaining_mov(fred, 7) == 5);
+        assert(fred != NULL && fred->actions_left == 1u && fred->bonus_actions_left == 0u);
+        assert(fe5e_actions_remaining_mov(fred, 7) == 3); /* Strictly capped at Lissa's 3 remaining Mov! */
 
         /* BG3 Player Dash (Action): move 2 tiles -> Dash -> +5 Mov => 8/10 left, ACT=0, BNS=1 */
         Fe5eUnitActionState *dasher = fe5e_actions_begin_turn(&at, 0x3005u, 5);
@@ -851,13 +910,14 @@ int main(void) {
         assert(fe5e_actions_consume(trader, FE5E_COST_FREE, 2, 5, false, true) == false);
         assert(trader->actions_left == 1u && trader->bonus_actions_left == 1u);
         assert(fe5e_actions_remaining_mov(trader, 5) == 3);
-        /* Switch transfers used_free_mask so partner cannot Trade a second time this turn! */
+        /* Switch transfers used_free_mask (and reserves pending BNS) so partner cannot Trade twice! */
         fe5e_actions_transfer_switch(&at, 0x5010u, 0x5011u, 6);
         Fe5eUnitActionState *sw_trader = fe5e_actions_find(&at, 0x5011u);
         assert(sw_trader != NULL && fe5e_actions_has_used_free(sw_trader, FE5E_FREE_TRADED));
-        /* Moves remaining 4 tiles + Attacks -> ACT=0, BNS=1, MOV=0 -> still active in manual_end mode for Bonus! */
-        assert(fe5e_actions_consume(sw_trader, FE5E_COST_ACTION, 4, 6, false, true) == false);
-        assert(sw_trader->actions_left == 0u && sw_trader->bonus_actions_left == 1u && fe5e_actions_remaining_mov(sw_trader, 6) == 0);
+        assert(sw_trader->switch_bns_pending == 1u && fe5e_actions_effective_bonus_left(sw_trader) == 0u);
+        /* Moves remaining tiles + Attacks -> commits Switch BNS -> ACT=0, BNS=0, MOV=0 -> turn ends cleanly! */
+        assert(fe5e_actions_consume(sw_trader, FE5E_COST_ACTION, 4, 6, false, true) == true);
+        assert(sw_trader->actions_left == 0u && sw_trader->bonus_actions_left == 0u && fe5e_actions_remaining_mov(sw_trader, 6) == 0);
         /* Next turn cleanly resets used_free_mask! */
         sw_trader = fe5e_actions_begin_turn(&at, 0x5011u, 6);
         assert(!fe5e_actions_has_used_free(sw_trader, FE5E_FREE_TRADED));
@@ -2470,6 +2530,342 @@ int main(void) {
         Fe5eUnitSnapshot crit_u = fighter;
         crit_u.skill_crit_bonus = sb.crit_bonus;
         assert(fe5e_effective_crit_threshold(&crit_u) == 18u);
+    }
+
+    /* Pair-Up Switch Movement Cap Regression (Chrom 6 Mov -> Frederick 7 Mov must never grant free Mov!) */
+    {
+        Fe5eActionTable at;
+        fe5e_actions_reset_all(&at);
+        Fe5eUnitActionState *chrom = fe5e_actions_begin_turn_ex(&at, 0xC001u, 6, 1u);
+        fe5e_actions_spend_mov_f(chrom, 2.0f, 6); /* 4.0u remaining */
+        assert(fabsf(fe5e_actions_remaining_mov_f(chrom, 6) - 4.0f) < 1e-4f);
+
+        /* Switching to higher-Mov Frederick (7 Mov) after moving caps remaining Mov to <= 4.0u */
+        fe5e_actions_transfer_switch_ex(&at, 0xC001u, 0xF001u, 7, 2u);
+        const Fe5eUnitActionState *fred = fe5e_actions_find_const(&at, 0xF001u);
+        assert(fred != NULL);
+        assert(fe5e_actions_find_const(&at, 0xC001u) == NULL);
+        assert(fabsf(fe5e_actions_remaining_mov_f(fred, 7) - 4.0f) < 1e-4f);
+
+        /* Switching BEFORE moving still grants the new lead their full movement */
+        fe5e_actions_reset_all(&at);
+        fe5e_actions_begin_turn_ex(&at, 0xC001u, 6, 1u);
+        fe5e_actions_transfer_switch_ex(&at, 0xC001u, 0xF001u, 7, 2u);
+        fred = fe5e_actions_find_const(&at, 0xF001u);
+        assert(fred != NULL && fabsf(fe5e_actions_remaining_mov_f(fred, 7) - 7.0f) < 1e-4f);
+    }
+
+    /* 5e Mount-Up Pair Up (Lead Cost Choice + Same-Turn Switch Lock) & Switch Pending Bonus Action */
+    {
+        Fe5eActionTable at;
+        fe5e_actions_reset_all(&at);
+
+        /* 1. Fresh Lead Chrom (paired Mov 6 = 9.0m) can pay either -50% Mov OR Bonus Action */
+        Fe5eUnitActionState *chrom = fe5e_actions_begin_turn_ex(&at, 0xC100u, 6, 1u);
+        assert(fe5e_actions_lead_can_pay_pairup(chrom, 6, FE5E_PAIRUP_COST_HALF_MOV, false));
+        assert(fe5e_actions_lead_can_pay_pairup(chrom, 6, FE5E_PAIRUP_COST_BONUS, false));
+        assert(fe5e_actions_apply_pairup_lead_cost(chrom, 6, FE5E_PAIRUP_COST_HALF_MOV, false) == FE5E_PAIRUP_COST_HALF_MOV);
+        assert(chrom->actions_left == 1u);        /* Lead keeps Main Action! */
+        assert(chrom->bonus_actions_left == 1u);  /* Kept Bonus Action! */
+        assert(fabsf(fe5e_actions_remaining_mov_f(chrom, 6) - 3.0f) < 1e-4f); /* Paid 3.0u = 4.5m */
+        assert(chrom->paired_this_turn == 1u);
+        assert(!fe5e_actions_can_switch(chrom));  /* Switch locked on initial Pair-Up turn! */
+
+        /* 2. Lead choosing Bonus Action keeps full movement & Main Action, still locks Switch */
+        Fe5eUnitActionState *robin = fe5e_actions_begin_turn_ex(&at, 0xC200u, 6, 1u);
+        assert(fe5e_actions_apply_pairup_lead_cost(robin, 6, FE5E_PAIRUP_COST_BONUS, false) == FE5E_PAIRUP_COST_BONUS);
+        assert(robin->actions_left == 1u && robin->bonus_actions_left == 0u);
+        assert(fabsf(fe5e_actions_remaining_mov_f(robin, 6) - 6.0f) < 1e-4f);
+        assert(!fe5e_actions_can_switch(robin));
+
+        /* 3. Partially moved Lead (<50% Mov left, 1 BNS left) cannot pay -50% Mov, must pay BNS */
+        Fe5eUnitActionState *sully = fe5e_actions_begin_turn_ex(&at, 0xC300u, 6, 1u);
+        fe5e_actions_spend_mov_f(sully, 4.0f, 6); /* Only 2.0u (< 3.0u) remaining */
+        assert(!fe5e_actions_lead_can_pay_pairup(sully, 6, FE5E_PAIRUP_COST_HALF_MOV, false));
+        assert(fe5e_actions_lead_can_pay_pairup(sully, 6, FE5E_PAIRUP_COST_BONUS, false));
+        /* Requesting HALF_MOV automatically falls back to BONUS so Lead cannot dodge the cost! */
+        assert(fe5e_actions_apply_pairup_lead_cost(sully, 6, FE5E_PAIRUP_COST_HALF_MOV, false) == FE5E_PAIRUP_COST_BONUS);
+        assert(sully->bonus_actions_left == 0u && sully->actions_left == 1u);
+
+        /* 4. Pending Bonus Action on Switch: reserves BNS, refunds on Switch-back, commits on Main Action! */
+        Fe5eUnitActionState *lead = fe5e_actions_begin_turn_ex(&at, 0xD100u, 6, 1u);
+        assert(fe5e_actions_can_switch(lead));
+        assert(fe5e_actions_effective_bonus_left(lead) == 1u);
+
+        /* Switch Lead (0xD100) -> Partner (0xD200): BNS is temporarily reserved (0 effective BNS) */
+        fe5e_actions_transfer_switch_ex(&at, 0xD100u, 0xD200u, 7, 2u);
+        Fe5eUnitActionState *part = fe5e_actions_find(&at, 0xD200u);
+        assert(part != NULL && part->switch_bns_pending == 1u && part->switch_orig_lead == 0xD100u);
+        assert(part->bonus_actions_left == 1u);              /* Not permanently spent yet */
+        assert(fe5e_actions_effective_bonus_left(part) == 0u); /* Blocks Item/Rally/Physic while switched! */
+        assert(!fe5e_actions_can_pay(part, FE5E_COST_BONUS));
+        assert(fe5e_actions_can_switch(part));                /* Still allowed to Switch BACK! */
+
+        /* Switch BACK to 0xD100 -> pending BNS clears and BNS is fully refunded! */
+        fe5e_actions_transfer_switch_ex(&at, 0xD200u, 0xD100u, 6, 1u);
+        lead = fe5e_actions_find(&at, 0xD100u);
+        assert(lead != NULL && lead->switch_bns_pending == 0u && lead->bonus_actions_left == 1u);
+        assert(fe5e_actions_effective_bonus_left(lead) == 1u);
+        assert(fe5e_actions_can_pay(lead, FE5E_COST_BONUS));
+
+        /* Switch to 0xD200 again, then Attack (Main Action) -> BNS permanently committed (0)! */
+        fe5e_actions_transfer_switch_ex(&at, 0xD100u, 0xD200u, 7, 2u);
+        part = fe5e_actions_find(&at, 0xD200u);
+        assert(part != NULL && part->switch_bns_pending == 1u);
+        fe5e_actions_consume(part, FE5E_COST_ACTION, 0, 7, false, true);
+        assert(part->switch_bns_pending == 0u && part->bonus_actions_left == 0u);
+        assert(!fe5e_actions_can_switch(part)); /* Out of BNS -> cannot Switch again! */
+    }
+
+    /* BG3 Downed State, Death Saving Throws, Help Revive, Proxy Heal, TPK & Unconscious Advantage */
+    {
+        fe5e_downed_reset_map();
+        assert(fe5e_downed_count() == 0u);
+        assert(!fe5e_downed_is_downed(0xA001u));
+
+        /* 1. Lethal clamping: Blue Player (fac 0) clamps to 1 HP proxy; Enemy (fac 1) & Ally (fac 2) do NOT! */
+        int32_t clamped = 99;
+        assert(!fe5e_downed_should_clamp_lethal(true, 1u, 0xE001u, 10, 14, &clamped)); /* Enemy dies immediately */
+        assert(!fe5e_downed_should_clamp_lethal(true, 2u, 0xB001u, 10, 14, &clamped)); /* Green Ally dies immediately */
+        assert(!fe5e_downed_should_clamp_lethal(false, 0u, 0xA001u, 10, 14, &clamped)); /* Disabled */
+        assert(!fe5e_downed_should_clamp_lethal(true, 0u, 0xA001u, 10, 9, &clamped));  /* Non-lethal */
+        assert(fe5e_downed_should_clamp_lethal(true, 0u, 0xA001u, 10, 14, &clamped));
+        assert(clamped == 9); /* 10 - 9 = 1 HP proxy! */
+        /* Upright unit already at 1 HP taking lethal dmg clamps to 0 dmg -> lands on 1 HP proxy! */
+        assert(fe5e_downed_should_clamp_lethal(true, 0u, 0xA001u, 1, 7, &clamped));
+        assert(clamped == 0);
+
+        /* Enter Downed -> subsequent hit is Coup-de-Grace (NOT clamped!) */
+        assert(fe5e_downed_enter(0xA001u));
+        assert(fe5e_downed_is_downed(0xA001u));
+        assert(fe5e_downed_count() == 1u);
+        assert(!fe5e_downed_should_clamp_lethal(true, 0u, 0xA001u, 1, 5, &clamped));
+
+        /* 2. Heal Staff proxy adjustment: Downed (1 HP proxy) receiving 8 HP heal adds 7 -> lands at 8 HP! */
+        assert(fe5e_downed_adjust_heal_amount(0xA001u, 8) == 7);
+        assert(fe5e_downed_adjust_heal_amount(0xA001u, 1) == 0);
+        assert(fe5e_downed_adjust_heal_amount(0xA002u, 8) == 8); /* Upright unit unchanged */
+
+        /* 3. Coup-de-Grace against Downed target: ignores WT disadvantage & Heavy Armor AC, auto-hits & auto-crits >= 1 dmg */
+        Fe5eUnitSnapshot atk_u, def_u;
+        memset(&atk_u, 0, sizeof(atk_u));
+        memset(&def_u, 0, sizeof(def_u));
+        atk_u.weapon_type = 0u; /* Sword */
+        atk_u.weapon_might = 5u;
+        atk_u.fe_str = 10u;
+        def_u.weapon_type = 1u; /* Lance (normally WT Disadvantage for Sword!) */
+        def_u.class_id    = 20u; /* Great Knight / Heavy Armor */
+        def_u.fe_def      = 25u; /* High AC */
+        def_u.is_downed   = true;
+        Fe5eMatchupModifiers dmods = fe5e_compute_matchup_modifiers(&atk_u, &def_u, true, FE5E_WT_ADV_DIS, 0);
+        assert(dmods.downed_adv);
+        assert(dmods.wt_dir == 0);
+        assert(!dmods.canceled);
+        assert(dmods.mode == FE5E_ROLL_ADVANTAGE);
+        Fe5eRng crng;
+        fe5e_rng_seed(&crng, 777u);
+        Fe5eAttackResult coup = fe5e_resolve_attack_with_mods(&crng, &atk_u, &def_u, &dmods, 20u, 1u);
+        assert(coup.is_hit && coup.is_crit && !coup.is_fumble && coup.damage >= 1);
+
+        /* 4. Deterministic Death Saving Throws: 3 Successes -> Stabilized */
+        Fe5eRng drng;
+        fe5e_rng_seed(&drng, 12345u);
+        assert(fe5e_downed_needs_save_this_round(0xA001u, 1u));
+        Fe5eDeathSaveResult r1 = fe5e_downed_roll_save(&drng, 0xA001u, 10u, 1u);
+        assert(r1.outcome == FE5E_DSAVE_SUCCESS && r1.successes == 1u && r1.failures == 0u);
+        assert(!fe5e_downed_needs_save_this_round(0xA001u, 1u)); /* Already rolled in Round 1! */
+        Fe5eDeathSaveResult r2 = fe5e_downed_roll_save(&drng, 0xA001u, 15u, 2u);
+        assert(r2.outcome == FE5E_DSAVE_SUCCESS && r2.successes == 2u);
+        Fe5eDeathSaveResult r3 = fe5e_downed_roll_save(&drng, 0xA001u, 19u, 3u);
+        assert(r3.outcome == FE5E_DSAVE_STABILIZED && r3.successes == 3u);
+        assert(fe5e_downed_is_downed(0xA001u) && fe5e_downed_is_stabilized(0xA001u));
+        assert(!fe5e_downed_needs_save_this_round(0xA001u, 4u)); /* Stabilized stops rolling! */
+
+        /* 5. Nat 20 -> instant revive at 1 HP & clears Downed */
+        assert(fe5e_downed_enter(0xA002u));
+        Fe5eDeathSaveResult r20 = fe5e_downed_roll_save(&drng, 0xA002u, 20u, 1u);
+        assert(r20.outcome == FE5E_DSAVE_NAT20_UP);
+        assert(!fe5e_downed_is_downed(0xA002u));
+
+        /* 6. Nat 1 (+2 failures) + Fail (+1 failure) -> Permanent Death */
+        assert(fe5e_downed_enter(0xA003u));
+        Fe5eDeathSaveResult rn1 = fe5e_downed_roll_save(&drng, 0xA003u, 1u, 1u);
+        assert(rn1.outcome == FE5E_DSAVE_CRIT_FAIL && rn1.failures == 2u);
+        assert(fe5e_downed_is_downed(0xA003u));
+        Fe5eDeathSaveResult rdead = fe5e_downed_roll_save(&drng, 0xA003u, 5u, 2u);
+        assert(rdead.outcome == FE5E_DSAVE_DEAD && rdead.failures == 3u);
+        assert(!fe5e_downed_is_downed(0xA003u));
+
+        /* 7. TPK Check: true only when ALL living Player units are Downed */
+        uint32_t party[2] = { 0xA001u, 0xA004u };
+        assert(!fe5e_downed_check_tpk(party, 2u)); /* 0xA004 is still upright */
+        assert(fe5e_downed_enter(0xA004u));
+        assert(fe5e_downed_check_tpk(party, 2u));  /* Both Downed -> TPK! */
+
+        /* 8. Help Action + revived_bonus_only persists across round reset and zeros Main Action! */
+        assert(fe5e_actions_classify_mind(FE5E_MIND_HELP, 0u, false) == FE5E_COST_ACTION);
+        Fe5eActionTable at;
+        fe5e_actions_reset_all(&at);
+        Fe5eUnitActionState *helper = fe5e_actions_begin_turn_ex(&at, 0xA005u, 6, 1u);
+        assert(fe5e_actions_apply_help(helper, 0, 6));
+        assert(helper->actions_left == 0u && helper->bonus_actions_left == 1u);
+
+        fe5e_downed_clear(0xA004u);
+        fe5e_downed_mark_revived_bonus_only(0xA004u);
+        assert(fe5e_downed_has_revived_bonus_only(0xA004u));
+        fe5e_actions_reset_all(&at); /* Simulate new round reset! */
+        Fe5eUnitActionState *revived = fe5e_actions_begin_turn_ex(&at, 0xA004u, 6, 2u); /* Even Master Class! */
+        assert(fe5e_downed_consume_revived_bonus_only(0xA004u));
+        fe5e_actions_apply_revived_bonus_only(revived);
+        assert(revived->actions_left == 0u && revived->bonus_actions_left == 1u);
+        assert(!fe5e_downed_has_revived_bonus_only(0xA004u)); /* Consumed once! */
+
+        /* 9. Tactical AI mode prefers upright target over closer Downed target */
+        Fe5eAiUnitContext aic;
+        memset(&aic, 0, sizeof(aic));
+        aic.unit_ptr       = 0xE100u;
+        aic.faction        = 1u;
+        aic.personality    = FE5E_AI_PERS_VANGUARD;
+        aic.actions_left   = 1;
+        aic.start_wx       = 5.5f;
+        aic.start_wz       = 5.5f;
+        aic.mov_budget     = 6.0f;
+        aic.hp             = 20;
+        aic.max_hp         = 20;
+        aic.min_x = 0.0f; aic.min_z = 0.0f; aic.max_x = 16.0f; aic.max_z = 16.0f;
+        aic.num_weapons    = 1;
+        aic.weapons[0].slot = 0; aic.weapons[0].min_range = 1; aic.weapons[0].max_range = 1; aic.weapons[0].power_hint = 10;
+        aic.num_targets    = 2;
+        aic.targets[0].unit_ptr = 0xA001u; aic.targets[0].wx = 6.5f; aic.targets[0].wz = 5.5f;
+        aic.targets[0].hp = 1; aic.targets[0].max_hp = 20; aic.targets[0].is_downed = true;
+        aic.targets[0].weapon_score[0] = 80.0f;
+        aic.targets[1].unit_ptr = 0xA005u; aic.targets[1].wx = 8.5f; aic.targets[1].wz = 5.5f;
+        aic.targets[1].hp = 20; aic.targets[1].max_hp = 20; aic.targets[1].is_downed = false;
+        aic.targets[1].weapon_score[0] = 20.0f;
+
+        Fe5eAiPlan plan_tact, plan_ruth;
+        aic.downed_ai_mode = FE5E_DOWNED_AI_TACTICAL;
+        assert(fe5e_ai_plan_continuous_turn(&aic, &plan_tact));
+        assert(plan_tact.target_ptr == 0xA005u); /* Prefers upright threat! */
+
+        aic.downed_ai_mode = FE5E_DOWNED_AI_RUTHLESS;
+        assert(fe5e_ai_plan_continuous_turn(&aic, &plan_ruth));
+        assert(plan_ruth.target_ptr == 0xA001u); /* Finishes Downed target! */
+
+        fe5e_downed_reset_map();
+    }
+
+    /* 43. 2x Support Progression Thresholds & Support Menu Progress Bar Math */
+    {
+        /* Exact 2.0x points needed per rank while preserving Awakening's +1 conversation watch step */
+        /* Fast (2/5/9/14 -> needs 1/2/3/4) => doubled (3/8/15/24 -> needs 2/4/6/8) */
+        assert(fe5e_double_support_threshold(2,  0) == 3);
+        assert(fe5e_double_support_threshold(5,  1) == 8);
+        assert(fe5e_double_support_threshold(9,  2) == 15);
+        assert(fe5e_double_support_threshold(14, 3) == 24);
+        /* Normal (3/7/12/18 -> needs 2/3/4/5) => doubled (5/12/21/32 -> needs 4/6/8/10) */
+        assert(fe5e_double_support_threshold(3,  0) == 5);
+        assert(fe5e_double_support_threshold(7,  1) == 12);
+        assert(fe5e_double_support_threshold(12, 2) == 21);
+        assert(fe5e_double_support_threshold(18, 3) == 32);
+        /* Slow (4/9/15/22 -> needs 3/4/5/6) => doubled (7/16/27/40 -> needs 6/8/10/12) */
+        assert(fe5e_double_support_threshold(4,  0) == 7);
+        assert(fe5e_double_support_threshold(9,  1) == 16);
+        assert(fe5e_double_support_threshold(15, 2) == 27);
+        assert(fe5e_double_support_threshold(22, 3) == 40);
+        /* Sentinels preserved strictly (0 stays 0, 99 unavailable stays 99, story-ready 1 stays 1) */
+        assert(fe5e_double_support_threshold(0,  0) == 0);
+        assert(fe5e_double_support_threshold(1,  0) == 1);
+        assert(fe5e_double_support_threshold(99, 3) == 99);
+
+        /* Progress bar math on doubled Normal pair (C=5, B=12, A=21, S=32) */
+        const uint8_t norm_thr[4] = { 5, 12, 21, 32 };
+        int cr = 0, mr = 0, num = 0, den = 0;
+        bool ready = false;
+        /* 0 pts -> Rank 0/4, 0/4 toward C, not ready */
+        assert(fe5e_support_bar_progress(0, norm_thr, &cr, &mr, &num, &den, &ready));
+        assert(cr == 0 && mr == 4 && num == 0 && den == 4 && !ready);
+        /* 2 pts -> Rank 0/4, 2/4 (50%) toward C, not ready */
+        assert(fe5e_support_bar_progress(2, norm_thr, &cr, &mr, &num, &den, &ready));
+        assert(cr == 0 && mr == 4 && num == 2 && den == 4 && !ready);
+        /* 4 pts (C - 1) -> Rank 0/4, 4/4 (100%) READY for C conversation! */
+        assert(fe5e_support_bar_progress(4, norm_thr, &cr, &mr, &num, &den, &ready));
+        assert(cr == 0 && mr == 4 && num == 4 && den == 4 && ready);
+        /* 5 pts (C watched) -> Rank 1/4, 0/6 toward B, not ready */
+        assert(fe5e_support_bar_progress(5, norm_thr, &cr, &mr, &num, &den, &ready));
+        assert(cr == 1 && mr == 4 && num == 0 && den == 6 && !ready);
+        /* 8 pts -> Rank 1/4, 3/6 (50%) toward B */
+        assert(fe5e_support_bar_progress(8, norm_thr, &cr, &mr, &num, &den, &ready));
+        assert(cr == 1 && mr == 4 && num == 3 && den == 6 && !ready);
+        /* 32 pts (S watched) -> Rank 4/4 MAXED */
+        assert(fe5e_support_bar_progress(32, norm_thr, &cr, &mr, &num, &den, &ready));
+        assert(cr == 4 && mr == 4 && num == 1 && den == 1 && !ready);
+
+        /* Platonic A-max pair (S=99): max_rank == 3, maxed at 21 */
+        const uint8_t plat_thr[4] = { 5, 12, 21, 99 };
+        assert(fe5e_support_bar_progress(21, plat_thr, &cr, &mr, &num, &den, &ready));
+        assert(cr == 3 && mr == 3 && !ready);
+
+        /* Story-ready Family pair (C=1, B=6, A=16, S=99): 0 pts -> C immediately READY! */
+        const uint8_t fam_thr[4] = { 1, 6, 16, 99 };
+        assert(fe5e_support_bar_progress(0, fam_thr, &cr, &mr, &num, &den, &ready));
+        assert(cr == 0 && mr == 3 && ready);
+    }
+
+    /* 46. BG3 Item Throwing (Whole-Bottle Potion Scaling & Half-Strength Splash Tonics) */
+    {
+        /* Vulnerary 1 use -> 2d4+2; 2 uses -> 4d4+4 (like Concoction!); 3 uses -> 6d4+6 */
+        Fe5eThrowItemInfo v1 = fe5e_throw_classify_item(152u, 1u);
+        assert(v1.kind == FE5E_THROW_POTION && v1.dice_count == 2u && v1.dice_sides == 4u && v1.flat_bonus == 2);
+        assert(v1.min_heal == 4 && v1.max_heal == 10);
+
+        Fe5eThrowItemInfo v2 = fe5e_throw_classify_item(152u, 2u);
+        assert(v2.kind == FE5E_THROW_POTION && v2.uses == 2u && v2.dice_count == 4u && v2.flat_bonus == 4);
+        assert(v2.min_heal == 8 && v2.max_heal == 20);
+
+        Fe5eThrowItemInfo c1 = fe5e_throw_classify_item(153u, 1u);
+        assert(c1.kind == FE5E_THROW_POTION && c1.dice_count == 4u && c1.flat_bonus == 4);
+
+        Fe5eThrowItemInfo e1 = fe5e_throw_classify_item(154u, 1u);
+        assert(e1.kind == FE5E_THROW_POTION && e1.dice_count == 8u && e1.flat_bonus == 8);
+
+        /* Non-throwable items return FE5E_THROW_NONE */
+        assert(fe5e_throw_classify_item(1u, 40u).kind == FE5E_THROW_NONE);
+        assert(fe5e_throw_classify_item(155u, 3u).kind == FE5E_THROW_NONE);
+
+        /* Half-strength Stat Tonics: HP Tonic (+2), Str..Res Tonics (+1) */
+        Fe5eThrowItemInfo thp = fe5e_throw_classify_item(156u, 1u);
+        assert(thp.kind == FE5E_THROW_TONIC && thp.tonic_stat == 0u && thp.tonic_bonus == 2);
+        Fe5eThrowItemInfo tstr = fe5e_throw_classify_item(157u, 1u);
+        assert(tstr.kind == FE5E_THROW_TONIC && tstr.tonic_stat == 1u && tstr.tonic_bonus == 1);
+        Fe5eThrowItemInfo tres = fe5e_throw_classify_item(163u, 1u);
+        assert(tres.kind == FE5E_THROW_TONIC && tres.tonic_stat == 7u && tres.tonic_bonus == 1);
+
+        /* STR-scaled throw range clamped to [4.0u, 7.5u] */
+        assert(fe5e_throw_calc_range(0) == FE5E_THROW_MIN_RANGE);
+        assert(fe5e_throw_calc_range(15) > 5.0f && fe5e_throw_calc_range(15) < 5.6f);
+        assert(fe5e_throw_calc_range(50) == FE5E_THROW_MAX_RANGE);
+
+        /* Potion RNG stays strictly within [min_heal, max_heal] */
+        Fe5eRng trng;
+        fe5e_rng_seed(&trng, 0x12345678ULL);
+        for (int i = 0; i < 200; ++i) {
+            int32_t r = fe5e_throw_roll_potion(&trng, &v2);
+            assert(r >= 8 && r <= 20);
+        }
+
+        /* Per-map half-tonic table: non-stacking per stat + reset */
+        Fe5eThrownTonicTable ttbl;
+        fe5e_throw_tonics_reset(&ttbl);
+        assert(fe5e_throw_tonic_bonus(&ttbl, 0x1001u, 1u) == 0);
+        assert(fe5e_throw_tonic_apply(&ttbl, 0x1001u, 1u));
+        assert(!fe5e_throw_tonic_apply(&ttbl, 0x1001u, 1u)); /* Non-stacking! */
+        assert(fe5e_throw_tonic_bonus(&ttbl, 0x1001u, 1u) == 1);
+        assert(fe5e_throw_tonic_apply(&ttbl, 0x1001u, 0u));
+        assert(fe5e_throw_tonic_bonus(&ttbl, 0x1001u, 0u) == 2);
+        fe5e_throw_tonics_reset(&ttbl);
+        assert(fe5e_throw_tonic_bonus(&ttbl, 0x1001u, 1u) == 0);
+        assert(fe5e_throw_tonic_bonus(&ttbl, 0x1001u, 0u) == 0);
     }
 
     printf("ALL FE5E RULES TESTS PASSED\n");

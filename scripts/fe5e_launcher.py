@@ -306,6 +306,8 @@ def cmd_test() -> int:
     srcs = [
         ROOT / "src" / "rules5e" / "fe5e_combat.c",
         ROOT / "src" / "rules5e" / "fe5e_weapons_table.c",
+        ROOT / "src" / "rules5e" / "fe5e_downed.c",
+        ROOT / "src" / "rules5e" / "fe5e_throw.c",
         ROOT / "src" / "turn_order" / "fe5e_initiative.c",
         ROOT / "src" / "turn_order" / "fe5e_actions.c",
         ROOT / "src" / "turn_order" / "fe5e_reactions.c",

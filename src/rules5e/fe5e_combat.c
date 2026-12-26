@@ -681,17 +681,44 @@ int32_t fe5e_compute_ac(const Fe5eUnitSnapshot *defender) {
     return ac;
 }
 
+uint8_t fe5e_remap_vanilla_wexp_threshold(uint8_t raw_wexp) {
+    /* Disjoint idempotent mapping between vanilla (1/16/36/61/91) and padded (1/16/56/106/166) */
+    if (raw_wexp == 0u) return 0u;
+    if (raw_wexp >= FE5E_WEXP_A) return FE5E_WEXP_A;
+    if (raw_wexp >= FE5E_WEXP_B) return FE5E_WEXP_B;
+    if (raw_wexp >= 90u && raw_wexp <= 91u) return FE5E_WEXP_A; /* Vanilla A -> 166 */
+    if (raw_wexp >= 60u && raw_wexp <= 61u) return FE5E_WEXP_B; /* Vanilla B -> 106 */
+    if (raw_wexp >= FE5E_WEXP_C) return FE5E_WEXP_C;
+    if (raw_wexp >= 35u && raw_wexp <= 36u) return FE5E_WEXP_C; /* Vanilla C -> 56  */
+    if (raw_wexp >= 15u) return FE5E_WEXP_D;                    /* Vanilla/Padded D -> 16 */
+    return FE5E_WEXP_E;
+}
+
+uint8_t fe5e_remap_vanilla_person_wexp(uint8_t vanilla_wexp) {
+    /* Map vanilla Awakening PersonData+0x3E starting WEXP (0..91) onto the padded
+     * 201-WEXP track so newly recruited units (e.g. Lon'qu C Sword = 36 -> 56,
+     * Frederick B Lance = 61 -> 106, Say'ri A Sword = 91 -> 166) keep their exact
+     * developer-intended weapon ranks and can wield their default weapons immediately. */
+    if (vanilla_wexp == 0u) return 0u;
+    if (vanilla_wexp < 16u) return vanilla_wexp;                                    /* E (1..15) -> E (1..15) */
+    if (vanilla_wexp < 36u) return (uint8_t)(FE5E_WEXP_D + (vanilla_wexp - 16u));   /* D (16..35) -> D (16..35) */
+    if (vanilla_wexp < 61u) return (uint8_t)(FE5E_WEXP_C + (vanilla_wexp - 36u));   /* C (36..60) -> C (56..80) */
+    if (vanilla_wexp < 91u) return (uint8_t)(FE5E_WEXP_B + (vanilla_wexp - 61u));   /* B (61..90) -> B (106..135) */
+    return FE5E_WEXP_A;                                                             /* A (91+)    -> A (166) */
+}
+
 int32_t fe5e_weapon_enchant_bonus(uint8_t weapon_wexp, uint8_t weapon_might) {
     /*
      * BG3 Weapon Enhancement Tiers (+0 / +1 / +2 / +3):
-     *   Bronze/Iron (E/D)                        -> +0 (Common)
-     *   Steel/Killer (C, wexp >= 36)             -> +1 (Uncommon)
-     *   Silver/High (B, wexp >= 61)              -> +2 (Rare)
-     *   Brave/Regalia (A, wexp >= 91 or Prf mt>=13) -> +3 (Very Rare / Legendary)
+     *   Bronze/Iron (E/D)                          -> +0 (Common)
+     *   Steel/Killer (C: padded 56 / vanilla 36)   -> +1 (Uncommon)
+     *   Silver/High (B: padded 106 / vanilla 61)   -> +2 (Rare)
+     *   Brave/Regalia (A: padded 166 / vanilla 91 or Prf mt>=13) -> +3 (Very Rare / Legendary)
      */
-    if (weapon_wexp >= 91u) return 3;
-    if (weapon_wexp >= 61u) return 2;
-    if (weapon_wexp >= 36u) return 1;
+    uint8_t norm = fe5e_remap_vanilla_wexp_threshold(weapon_wexp);
+    if (norm >= FE5E_WEXP_A) return 3;
+    if (norm >= FE5E_WEXP_B) return 2;
+    if (norm >= FE5E_WEXP_C) return 1;
     if (weapon_wexp <= 1u && weapon_might >= 13u) return 3;
     return 0;
 }
@@ -710,17 +737,105 @@ int32_t fe5e_weapon_acc_bonus(uint16_t weapon_id) {
     }
 }
 
+Fe5eWeaponRankTier fe5e_wexp_to_rank_tier(uint8_t effective_wexp) {
+    /* Padded 9-tier progression (no E+):
+     * E(1..15), D(16..35), D+(36..55), C(56..80), C+(81..105),
+     * B(106..135), B+(136..165), A(166..200), A+(201+) */
+    if (effective_wexp >= FE5E_WEXP_MAX_A_PLUS) return FE5E_WRANK_A_PLUS;
+    if (effective_wexp >= FE5E_WEXP_A)          return FE5E_WRANK_A;
+    if (effective_wexp >= FE5E_WEXP_B_PLUS)     return FE5E_WRANK_B_PLUS;
+    if (effective_wexp >= FE5E_WEXP_B)          return FE5E_WRANK_B;
+    if (effective_wexp >= FE5E_WEXP_C_PLUS)     return FE5E_WRANK_C_PLUS;
+    if (effective_wexp >= FE5E_WEXP_C)          return FE5E_WRANK_C;
+    if (effective_wexp >= FE5E_WEXP_D_PLUS)     return FE5E_WRANK_D_PLUS;
+    if (effective_wexp >= FE5E_WEXP_D)          return FE5E_WRANK_D;
+    if (effective_wexp >= FE5E_WEXP_E)          return FE5E_WRANK_E;
+    return FE5E_WRANK_NONE;
+}
+
+const char *fe5e_rank_tier_label(Fe5eWeaponRankTier tier) {
+    switch (tier) {
+    case FE5E_WRANK_E:      return "E";
+    case FE5E_WRANK_D:      return "D";
+    case FE5E_WRANK_D_PLUS: return "D+";
+    case FE5E_WRANK_C:      return "C";
+    case FE5E_WRANK_C_PLUS: return "C+";
+    case FE5E_WRANK_B:      return "B";
+    case FE5E_WRANK_B_PLUS: return "B+";
+    case FE5E_WRANK_A:      return "A";
+    case FE5E_WRANK_A_PLUS: return "A+";
+    default:                return "-";
+    }
+}
+
+bool fe5e_rank_tier_is_plus(Fe5eWeaponRankTier tier) {
+    return tier == FE5E_WRANK_D_PLUS ||
+           tier == FE5E_WRANK_C_PLUS ||
+           tier == FE5E_WRANK_B_PLUS ||
+           tier == FE5E_WRANK_A_PLUS;
+}
+
+uint8_t fe5e_weapon_effective_req_wexp(uint16_t weapon_id, uint8_t weapon_wexp) {
+    if (weapon_wexp >= FE5E_WEXP_D) return fe5e_remap_vanilla_wexp_threshold(weapon_wexp);
+    /* Signature Prf weapons with wexp=1 so Lords can equip them early still map to their true tier */
+    switch (weapon_id) {
+    case 16u: return FE5E_WEXP_A; /* Exalted Falchion  -> A-tier (A+ mastery) */
+    case 17u: return FE5E_WEXP_B; /* Parallel Falchion -> B-tier (B+ mastery) */
+    case 10u:                     /* Rapier            -> D-tier (D+ mastery) */
+    case 15u: return FE5E_WEXP_D; /* Falchion          -> D-tier (D+ mastery) */
+    default:  return weapon_wexp;
+    }
+}
+
+Fe5eWeaponRankTier fe5e_weapon_mastery_tier(uint8_t unit_weapon_wexp, uint8_t weapon_req_wexp) {
+    /* Tier-Matched 5e Proficiency: base letter unlocks equipping that weapon tier (+0 mastery);
+     * reaching that weapon's own '+' sub-tier (or higher) unlocks its mastery bonus! */
+    uint8_t req = fe5e_remap_vanilla_wexp_threshold(weapon_req_wexp);
+    if (req >= FE5E_WEXP_A) {
+        return (unit_weapon_wexp >= FE5E_WEXP_MAX_A_PLUS) ? FE5E_WRANK_A_PLUS : FE5E_WRANK_NONE;
+    }
+    if (req >= FE5E_WEXP_B) {
+        return (unit_weapon_wexp >= FE5E_WEXP_B_PLUS) ? FE5E_WRANK_B_PLUS : FE5E_WRANK_NONE;
+    }
+    if (req >= FE5E_WEXP_C) {
+        return (unit_weapon_wexp >= FE5E_WEXP_C_PLUS) ? FE5E_WRANK_C_PLUS : FE5E_WRANK_NONE;
+    }
+    if (req >= FE5E_WEXP_D) {
+        return (unit_weapon_wexp >= FE5E_WEXP_D_PLUS) ? FE5E_WRANK_D_PLUS : FE5E_WRANK_NONE;
+    }
+    return FE5E_WRANK_NONE; /* E-rank weapons (Bronze / basic): no E+ tier */
+}
+
+int32_t fe5e_rank_atk_bonus_ex(uint8_t unit_weapon_wexp, uint8_t weapon_req_wexp) {
+    /* Bounded Hit cap (max +1 Hit): B+ and A+ mastery grant +1 Attack Roll */
+    Fe5eWeaponRankTier mt = fe5e_weapon_mastery_tier(unit_weapon_wexp, weapon_req_wexp);
+    if (mt == FE5E_WRANK_A_PLUS || mt == FE5E_WRANK_B_PLUS) return 1;
+    return 0;
+}
+
+int32_t fe5e_rank_dmg_bonus_ex(uint8_t unit_weapon_wexp, uint8_t weapon_req_wexp) {
+    /* Damage-focused '+' mastery curve: D+:+1, C+:+2, B+:+2, A+:+3 */
+    Fe5eWeaponRankTier mt = fe5e_weapon_mastery_tier(unit_weapon_wexp, weapon_req_wexp);
+    switch (mt) {
+    case FE5E_WRANK_A_PLUS: return 3;
+    case FE5E_WRANK_B_PLUS: return 2;
+    case FE5E_WRANK_C_PLUS: return 2;
+    case FE5E_WRANK_D_PLUS: return 1;
+    default:                return 0;
+    }
+}
+
 int32_t fe5e_rank_atk_bonus(uint8_t unit_weapon_wexp) {
-    /* Character Weapon Rank Mastery Hit bonus: E/D/C/B:+0, A:+1 (prevents +16 mid-game hit inflation) */
-    if (unit_weapon_wexp >= 91u) return 1;
+    /* Highest unlocked '+' Hit bonus for unit's current WEXP (B+/A+: +1) */
+    if (unit_weapon_wexp >= FE5E_WEXP_B_PLUS) return 1;
     return 0;
 }
 
 int32_t fe5e_rank_dmg_bonus(uint8_t unit_weapon_wexp) {
-    /* Character Weapon Rank Mastery Damage bonus: E/D:+0, C:+1, B:+2, A:+3 */
-    if (unit_weapon_wexp >= 91u) return 3;
-    if (unit_weapon_wexp >= 61u) return 2;
-    if (unit_weapon_wexp >= 36u) return 1;
+    /* Highest unlocked '+' Dmg bonus for unit's current WEXP (D+:+1, C+/B+:+2, A+:+3) */
+    if (unit_weapon_wexp >= FE5E_WEXP_MAX_A_PLUS) return 3;
+    if (unit_weapon_wexp >= FE5E_WEXP_C_PLUS)     return 2;
+    if (unit_weapon_wexp >= FE5E_WEXP_D_PLUS)     return 1;
     return 0;
 }
 
@@ -778,7 +893,8 @@ int32_t fe5e_compute_attack_bonus(const Fe5eUnitSnapshot *attacker) {
     int32_t ench = fe5e_weapon_enchant_bonus(attacker->weapon_wexp, attacker->weapon_might);
     int32_t wpn_acc = fe5e_weapon_acc_bonus(attacker->weapon_id);
     int32_t forge_hit = fe5e_forge_hit_bonus(attacker->forge_hit_pips);
-    int32_t rank_atk = fe5e_rank_atk_bonus(attacker->unit_weapon_wexp);
+    uint8_t req_wexp  = fe5e_weapon_effective_req_wexp(attacker->weapon_id, attacker->weapon_wexp);
+    int32_t rank_atk  = fe5e_rank_atk_bonus_ex(attacker->unit_weapon_wexp, req_wexp);
     int32_t pair_atk = attacker->pair_active ? (int32_t)fe5e_compute_pairup_bonus(attacker).atk_bonus : 0;
     return prof + primary_mod + skl_bonus + ench + wpn_acc + forge_hit + rank_atk + pair_atk
          + (int32_t)attacker->aura_atk_mod + (int32_t)attacker->skill_atk_mod;
@@ -845,7 +961,10 @@ Fe5eMatchupModifiers fe5e_compute_matchup_modifiers(
 
     if (attacker && defender) {
         m.eff_mask = fe5e_effective_match_mask(attacker, defender);
-        m.wt_dir   = fe5e_weapon_triangle_dir(attacker->weapon_type, defender->weapon_type);
+        /* An unconscious/Downed target cannot actively parry or enforce Weapon Triangle disadvantage */
+        m.wt_dir   = defender->is_downed
+                   ? 0
+                   : fe5e_weapon_triangle_dir(attacker->weapon_type, defender->weapon_type);
     }
 
     if (wt_mode == FE5E_WT_PLUS_MINUS_2 && m.wt_dir != 0) {
@@ -861,6 +980,14 @@ Fe5eMatchupModifiers fe5e_compute_matchup_modifiers(
     }
 
     if (enable_adv) {
+        if (defender && defender->is_downed) {
+            /* BG3 / Coup-de-Grace: unconscious targets cannot impose Breaker/WT disadvantage */
+            m.adv_sources++;
+            m.downed_adv = true;
+            m.mode = FE5E_ROLL_ADVANTAGE;
+            m.canceled = false;
+            return m;
+        }
         if (m.eff_mask != 0u) {
             m.adv_sources++;
         }
@@ -1495,7 +1622,8 @@ Fe5eDamageProfile fe5e_compute_damage_profile(const Fe5eUnitSnapshot *attacker, 
     int32_t ability_mod = fe5e_stat_to_mod(primary_stat);
     int32_t ench_bonus  = fe5e_weapon_enchant_bonus(attacker->weapon_wexp, attacker->weapon_might);
     int32_t forge_dmg   = fe5e_forge_dmg_bonus(attacker->forge_mt_pips);
-    int32_t rank_bonus  = fe5e_rank_dmg_bonus(attacker->unit_weapon_wexp);
+    uint8_t req_wexp    = fe5e_weapon_effective_req_wexp(attacker->weapon_id, attacker->weapon_wexp);
+    int32_t rank_bonus  = fe5e_rank_dmg_bonus_ex(attacker->unit_weapon_wexp, req_wexp);
     int32_t total_bonus = ability_mod + ench_bonus + forge_dmg + rank_bonus
                         + (int32_t)atk_pu.dmg_bonus + (int32_t)attacker->skill_dmg_mod;
     if (total_bonus < -120) total_bonus = -120;
@@ -1594,10 +1722,11 @@ Fe5eAttackResult fe5e_resolve_attack_with_mods(
     uint8_t wpn_crit_thr = fe5e_effective_crit_threshold(attacker);
     uint8_t eff_crit_thr = (crit_threshold < wpn_crit_thr) ? crit_threshold : wpn_crit_thr;
 
+    uint8_t req_wexp        = fe5e_weapon_effective_req_wexp(attacker->weapon_id, attacker->weapon_wexp);
     res.dmg_profile         = fe5e_compute_damage_profile(attacker, defender);
     res.weapon_ench_bonus   = (int8_t)fe5e_weapon_enchant_bonus(attacker->weapon_wexp, attacker->weapon_might);
-    res.rank_atk_bonus      = (int8_t)fe5e_rank_atk_bonus(attacker->unit_weapon_wexp);
-    res.rank_dmg_bonus      = (int8_t)fe5e_rank_dmg_bonus(attacker->unit_weapon_wexp);
+    res.rank_atk_bonus      = (int8_t)fe5e_rank_atk_bonus_ex(attacker->unit_weapon_wexp, req_wexp);
+    res.rank_dmg_bonus      = (int8_t)fe5e_rank_dmg_bonus_ex(attacker->unit_weapon_wexp, req_wexp);
     res.eff_match_mask      = eff_match;
 
     /* Slice 1.8: Spell Saving Throw resolution (DEX/WIS Save vs Spell Save DC, Half Damage on Save, 0% Crit) */
@@ -1616,7 +1745,8 @@ Fe5eAttackResult fe5e_resolve_attack_with_mods(
         res.die2          = 0u;
         res.chosen_die    = die;
         res.total_roll    = (int32_t)die + (int32_t)res.save_mod;
-        res.target_saved  = (res.total_roll >= (int32_t)res.save_dc);
+        /* Unconscious/Downed targets automatically fail Saving Throws (no active defense) */
+        res.target_saved  = (defender && defender->is_downed) ? false : (res.total_roll >= (int32_t)res.save_dc);
         res.is_hit        = true;  /* Save-for-half spells always connect! */
         res.is_crit       = false; /* Saving Throw spells cannot Crit in 5e/BG3 */
         res.is_fumble     = false;
@@ -1626,7 +1756,28 @@ Fe5eAttackResult fe5e_resolve_attack_with_mods(
             dmg /= 2;
             if (dmg < 1) dmg = 1;
         }
+        if (defender && defender->is_downed && dmg < 1) dmg = 1;
         res.damage = dmg;
+        return res;
+    }
+
+    /* BG3 / Coup-de-Grace: attacks targeting an already-Downed (unconscious) unit bypass AC,
+     * dodge, and Heavy Armor deflection — guaranteed auto-Crit execution dealing >= 1 damage! */
+    if (defender && defender->is_downed) {
+        res.mode                = FE5E_ROLL_ADVANTAGE;
+        res.armor_pierce        = (int8_t)fe5e_effective_ac_pierce(eff_match);
+        res.crit_threshold      = eff_crit_thr;
+        res.attack_bonus        = fe5e_compute_effective_attack_bonus(attacker, defender) + (int32_t)elev_atk_mod;
+        res.target_ac           = 0;
+        res.die1                = 20u;
+        res.die2                = 20u;
+        res.chosen_die          = 20u;
+        res.total_roll          = 20 + res.attack_bonus;
+        res.is_hit              = true;
+        res.is_crit             = true;
+        res.is_fumble           = false;
+        res.damage              = fe5e_roll_damage_profile(rng, &res.dmg_profile, true);
+        if (res.damage < 1) res.damage = 1;
         return res;
     }
 
@@ -1894,4 +2045,86 @@ int32_t fe5e_calc_camp_catchup_exp(int unit_internal_lv, int unit_cur_exp, int u
     /* At most 100 EXP (1 level) per chapter clear for organic camp progression */
     if (needed > 100) needed = 100;
     return (int32_t)needed;
+}
+
+uint8_t fe5e_double_support_threshold(uint8_t vanilla_thr, int rank_idx) {
+    /* Preserve unavailable sentinel (99+) and 0 */
+    if (vanilla_thr == 0u || vanilla_thr >= 99u) return vanilla_thr;
+    if (rank_idx < 0) rank_idx = 0;
+    if (rank_idx > 3) rank_idx = 3;
+    /* Exact 2.0x points needed per rank while preserving Awakening's +1 conversation-watch step:
+     *   C (idx 0): 2*C - 1  (e.g. 2->3, 3->5, 4->7; instant-ready 1 stays 1)
+     *   B (idx 1): 2*B - 2  (e.g. 5->8, 7->12, 9->16)
+     *   A (idx 2): 2*A - 3  (e.g. 9->15, 12->21, 15->27)
+     *   S (idx 3): 2*S - 4  (e.g. 14->24, 18->32, 22->40) */
+    int doubled = 2 * (int)vanilla_thr - (rank_idx + 1);
+    if (doubled < (int)vanilla_thr) doubled = (int)vanilla_thr;
+    if (doubled > 98) doubled = 98; /* Strictly < 99 so sentinel checks never misfire */
+    return (uint8_t)doubled;
+}
+
+bool fe5e_support_bar_progress(
+    uint8_t cur_pts,
+    const uint8_t thr[4],
+    int *out_cur_rank,
+    int *out_max_rank,
+    int *out_num,
+    int *out_den,
+    bool *out_ready
+) {
+    if (!thr) return false;
+    int max_r = 0;
+    for (int i = 0; i < 4; ++i) {
+        if (thr[i] > 0u && thr[i] < 99u) {
+            max_r = i + 1;
+        }
+    }
+    if (max_r <= 0) {
+        if (out_cur_rank) *out_cur_rank = 0;
+        if (out_max_rank) *out_max_rank = 0;
+        if (out_num)      *out_num      = 0;
+        if (out_den)      *out_den      = 0;
+        if (out_ready)    *out_ready    = false;
+        return false;
+    }
+
+    int cur_r = 0;
+    for (int i = max_r - 1; i >= 0; --i) {
+        if (cur_pts >= thr[i]) {
+            cur_r = i + 1;
+            break;
+        }
+    }
+
+    int num = 0, den = 1;
+    bool ready = false;
+    if (cur_r >= max_r) {
+        num = 1;
+        den = 1;
+        ready = false;
+    } else {
+        int base_pts  = (cur_r > 0) ? (int)thr[cur_r - 1] : 0;
+        int ready_pts = (int)thr[cur_r] - 1;
+        if (ready_pts <= base_pts) {
+            /* Story / instant-ready rank (e.g. C = 1 with base 0 -> ready_pts = 0) */
+            num   = 1;
+            den   = 1;
+            ready = true;
+        } else {
+            den = ready_pts - base_pts;
+            num = (int)cur_pts - base_pts;
+            if (num < 0) num = 0;
+            if (num >= den) {
+                num   = den;
+                ready = true;
+            }
+        }
+    }
+
+    if (out_cur_rank) *out_cur_rank = cur_r;
+    if (out_max_rank) *out_max_rank = max_r;
+    if (out_num)      *out_num      = num;
+    if (out_den)      *out_den      = den;
+    if (out_ready)    *out_ready    = ready;
+    return true;
 }

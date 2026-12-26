@@ -1,5 +1,6 @@
 #include "recomp.h"
 #include "fe5e_debug.h"
+#include "fe5e_downed.h"
 #include "fe5e_free_move.h"
 #include "fe5e_initiative.h"
 #include "fe5e_log.h"
@@ -20,6 +21,7 @@
 #define FE_MAP_STATUS_PTR_ADDR  0x004D1850u /* MapStatus* (+0x00..02=ctrl, +0x08=active_force, +0x0A=turn, +0x0C=max_turn) */
 #define FE_MAP_SEQ_STATE_ADDR   0x004D5E2Cu /* MapSeq state ptr (+0x3C == 3 during Battle Prep formation mode) */
 #define FE_TOP2D_TARGET_GLOBAL  0x004D5658u /* *(g)+0x08 -> Top-screen 2D ortho render target */
+#define FE_SKIP_TOP_CLEAR_ADDR  0x004BDDDCu /* 1B GraphicsState.skip_top_clear (0=clear, 1=hold, 2=skip 1 frame) */
 
 /* Original recompiled functions hooked by scripts/build_mod.py */
 extern void fe5e_actions_on_map_start(void);
@@ -72,6 +74,11 @@ extern void f_00271628(Context *ctx); /* AI::WakeUnitAndBand(unit, flags) -> set
 extern void f_002F3AC0(Context *ctx); /* Unit::GetMaxHp(unit, flags) */
 extern void f_002F5594(Context *ctx); /* ItemSlot::GetItemData(slot_ptr) */
 extern void f_002E6CC8(Context *ctx); /* Unit::CanEquipWeapon(unit, item_data, flags) */
+extern void f_002F5338(Context *ctx); /* Unit::TransferForce(unit, force_idx, append) */
+extern void f_00397D64(Context *ctx); /* MapStatus::SetGameOver(ms) */
+extern void f_002EADE8(Context *ctx); /* MapStatus::IsGameOver(ms) -> bool */
+extern void fe5e_downed_trigger_tpk_check(Context *ctx);
+extern void fe5e_actions_on_unit_turn_begin(Context *ctx, uint32_t unit_ptr);
 
 extern void __orig_f_003BCC04(Context *ctx); /* MapSeq::PhaseBegin */
 extern void __orig_f_003BC0DC(Context *ctx); /* MapSeq::DispatchPhase (Human vs AI) */
@@ -706,13 +713,145 @@ static void apply_active_group_mask(Context *ctx) {
     while (u >= 0x00100000u && guard++ < 128) {
         uint32_t flags = rd32(ctx, u + 0x94u);
         if ((flags & (0x20u | 0x04u)) == 0u) {
-            if (fe5e_init_is_unit_active(&g_init_q, u)) {
+            if (fe5e_init_is_unit_active(&g_init_q, u) && !fe5e_downed_is_downed(u)) {
                 wr32(ctx, u + 0x94u, flags & ~0x01u); /* Ready to act! */
             } else {
-                wr32(ctx, u + 0x94u, flags | 0x01u);  /* Waiting for its Initiative slot */
+                wr32(ctx, u + 0x94u, flags | 0x01u);  /* Waiting for Initiative slot or Downed */
             }
         }
         u = rd32(ctx, u + 0x0Cu);
+    }
+}
+
+/* Check if unit is a Game-Over Lord (Chrom or Robin) by PersonData + 0x08 PID string. */
+static bool is_gameover_lord_unit(Context *ctx, uint32_t u) {
+    uint32_t pp = rd32(ctx, u + 0x64u);
+    if (pp < 0x00100000u) return false;
+    uint32_t pid_ptr = rd32(ctx, pp + 0x08u);
+    if (pid_ptr < 0x00100000u || !init_readable(ctx, pid_ptr, 32u)) return false;
+    char pid[32];
+    for (uint32_t i = 0u; i < 31u; ++i) {
+        uint8_t c = mem_read8(ctx, pid_ptr + i);
+        pid[i] = (char)c;
+        if (c == 0u) break;
+    }
+    pid[31] = '\0';
+    /* Shift-JIS PIDs: Chrom (PID_クロム), Male/Female Robin (PID_プレイヤー男 / PID_プレイヤー女) */
+    if (strcmp(pid, "PID_\x83\x4E\x83\x8D\x83\x80") == 0) return true;
+    if (strncmp(pid, "PID_\x83\x76\x83\x8C\x83\x43\x83\x84\x81\x5B", 14) == 0) return true;
+    return false;
+}
+
+/* Permanently kill a Player unit who failed 3 BG3 Death Saving Throws. */
+static void kill_unit_from_failed_death_saves(Context *ctx, uint32_t u) {
+    if (u < 0x00100000u) return;
+    bool is_lord = is_gameover_lord_unit(ctx, u);
+
+    /* Remove from MapInfo occupancy grids */
+    uint32_t mi = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+    if (mi >= 0x00100000u) {
+        int8_t tx = (int8_t)rd8(ctx, u + 0x90u);
+        int8_t tz = (int8_t)rd8(ctx, u + 0x91u);
+        uint8_t slot = rd8(ctx, u + 0x8Cu);
+        if (tx >= 0 && tx < 32 && tz >= 0 && tz < 32) {
+            uint32_t idx = (uint32_t)tx | ((uint32_t)tz << 5);
+            if (rd8(ctx, mi + 0x52u + idx) == slot)  wr8(ctx, mi + 0x52u + idx, 0u);
+            if (rd8(ctx, mi + 0x452u + idx) == slot) wr8(ctx, mi + 0x452u + idx, 0u);
+        }
+    }
+
+    wr8(ctx, u + 0x8Fu, 0u);
+    uint32_t fl = rd32(ctx, u + 0x94u);
+    wr32(ctx, u + 0x94u, fl | 0x08u | 0x01u); /* DEAD + HAS_ACTED */
+
+    /* Transfer to Force 4 (Awakening's Dead/Retreated force: deletes MapActor & respects Classic/Casual!) */
+    call_guest_ret_init(ctx, 0x002F5338u, f_002F5338, u, 4u, 1u);
+
+    fe5e_log_cat(FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+        "[5E DOWN] Unit 0x%08X PERISHED after 3 failed Death Saves! (lord=%d)", u, is_lord ? 1 : 0);
+
+    if (is_lord) {
+        uint32_t ms = rd32(ctx, FE_MAP_STATUS_PTR_ADDR);
+        call_guest_ret_init(ctx, 0x00397D64u, f_00397D64, ms, 0u, 0u);
+    } else {
+        fe5e_downed_trigger_tpk_check(ctx);
+    }
+}
+
+/* Roll automatic BG3 Death Saving Throws at the start of any Downed unit's Initiative turn. */
+static void process_active_group_death_saves(Context *ctx, const Fe5eDebugConfig *cfg) {
+    if (!cfg || !cfg->enable_5e_death_saves || !g_init_q.initialized) return;
+    if (g_init_q.active_faction != 0u || fe5e_downed_count() == 0u) return;
+
+    ensure_init_rng_seeded(g_init_q.round ^ 0xD5A7E5u ^ g_phase_serial);
+    uint8_t forced = (cfg->force_d20 >= 1 && cfg->force_d20 <= 20) ? (uint8_t)cfg->force_d20 : 0u;
+
+    for (uint32_t i = 0u; i < g_init_q.count; ++i) {
+        const Fe5eInitEntry *e = &g_init_q.entries[i];
+        if (!e->in_active_group || e->faction != 0u) continue;
+        uint32_t u = e->unit_ptr;
+        if (!fe5e_downed_is_downed(u)) continue;
+
+        if (fe5e_downed_needs_save_this_round(u, g_init_q.round)) {
+            Fe5eDeathSaveResult r = fe5e_downed_roll_save(&g_init_rng, u, forced, g_init_q.round);
+            char msg[36];
+            if (r.outcome == FE5E_DSAVE_NAT20_UP) {
+                wr8(ctx, u + 0x8Fu, 1u);
+                uint32_t fl = rd32(ctx, u + 0x94u);
+                wr32(ctx, u + 0x94u, fl & ~0x01u); /* Wake up conscious & able to move/heal right away! */
+                fe5e_downed_mark_revived_bonus_only(u); /* BG3: revived units get Bonus Action + Movement only */
+                fe5e_actions_on_unit_turn_begin(ctx, u);
+                snprintf(msg, sizeof(msg), "NAT 20! (1 HP, BNS)");
+                fe5e_hud_push_action_toast(u, msg, rgba_u32(0x50, 0xFF, 0x98, 0xFF), false);
+            } else if (r.outcome == FE5E_DSAVE_STABILIZED) {
+                snprintf(msg, sizeof(msg), "SAVE %u: STABLE!", (unsigned)r.die);
+                fe5e_hud_push_action_toast(u, msg, rgba_u32(0xFF, 0xD8, 0x58, 0xFF), false);
+            } else if (r.outcome == FE5E_DSAVE_SUCCESS) {
+                snprintf(msg, sizeof(msg), "SAVE %u (%u/3 OK)", (unsigned)r.die, (unsigned)r.successes);
+                fe5e_hud_push_action_toast(u, msg, rgba_u32(0x78, 0xFF, 0xA8, 0xFF), false);
+            } else if (r.outcome == FE5E_DSAVE_CRIT_FAIL) {
+                snprintf(msg, sizeof(msg), "NAT 1! (%u/3 FAIL)", (unsigned)r.failures);
+                fe5e_hud_push_action_toast(u, msg, rgba_u32(0xFF, 0x3C, 0x30, 0xFF), false);
+            } else if (r.outcome == FE5E_DSAVE_FAIL) {
+                snprintf(msg, sizeof(msg), "FAIL %u (%u/3)", (unsigned)r.die, (unsigned)r.failures);
+                fe5e_hud_push_action_toast(u, msg, rgba_u32(0xFF, 0x64, 0x48, 0xFF), false);
+            } else if (r.outcome == FE5E_DSAVE_DEAD) {
+                snprintf(msg, sizeof(msg), "PERISHED! (3 FAIL)");
+                fe5e_hud_push_action_toast(u, msg, rgba_u32(0xFF, 0x20, 0x20, 0xFF), false);
+                kill_unit_from_failed_death_saves(ctx, u);
+            }
+            fe5e_log_cat(
+                FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+                "[5E DSAVE] Unit 0x%08X rolled %u -> outcome=%d (OK=%u/3 FAIL=%u/3)",
+                u, (unsigned)r.die, (int)r.outcome, (unsigned)r.successes, (unsigned)r.failures
+            );
+            fe5e_trace_json(
+                FE5E_CAT_COMBAT, "death_save",
+                "\"unit\":\"0x%08X\",\"round\":%u,\"die\":%u,\"outcome\":%d,\"ok\":%u,\"fail\":%u",
+                u, g_init_q.round, (unsigned)r.die, (int)r.outcome, (unsigned)r.successes, (unsigned)r.failures
+            );
+        }
+    }
+}
+
+bool fe5e_initiative_is_unit_in_active_group(uint32_t unit_ptr) {
+    if (!g_init_q.initialized || unit_ptr < 0x00100000u) return false;
+    return fe5e_init_is_unit_active(&g_init_q, unit_ptr);
+}
+
+/* Pull a newly revived Blue Player unit into the active Player Initiative group so
+ * the player can immediately move them out of danger & use a Bonus Action (BG3 parity!)
+ * without granting a duplicate second turn later in the same round. */
+void fe5e_initiative_wake_revived_unit(uint32_t unit_ptr) {
+    if (!g_init_q.initialized || unit_ptr < 0x00100000u) return;
+    if (g_init_q.active_faction != 0u) return;
+    for (uint32_t i = 0u; i < g_init_q.count; ++i) {
+        if (g_init_q.entries[i].unit_ptr == unit_ptr && g_init_q.entries[i].faction == 0u) {
+            g_init_q.entries[i].in_active_group = 1u;
+            g_init_q.entries[i].acted           = 0u;
+            g_init_q.entries[i].display_rank    = 1u;
+            return;
+        }
     }
 }
 
@@ -781,6 +920,7 @@ void fe5e_initiative_on_map_start(void) {
     const Fe5eDebugConfig *cfg = fe5e_debug_get();
     uint8_t die_sides = (cfg && cfg->initiative_die_mode == 1) ? 20u : 4u;
     fe5e_init_reset(&g_init_q, die_sides);
+    fe5e_downed_reset_map();
     fe5e_actions_on_map_start();
     fe5e_camera_on_map_start();
     fe5e_reactions_on_map_start();
@@ -803,6 +943,25 @@ void fe5e_initiative_on_map_start(void) {
 bool fe5e_initiative_is_unit_in_queue(uint32_t unit_ptr) {
     if (!g_init_q.initialized || unit_ptr < 0x00100000u) return false;
     return fe5e_init_find(&g_init_q, unit_ptr) != NULL;
+}
+
+/* Returns true ONLY if unit has genuinely finished its turn this round.
+ * In BG3 Initiative mode, units waiting for an upcoming Initiative slot later this round
+ * have HAS_ACTED (0x01) temporarily set to lock them — they are NOT done yet! */
+bool fe5e_initiative_is_unit_done_this_round(Context *ctx, uint32_t unit_ptr) {
+    if (unit_ptr < 0x00100000u) return true;
+    const Fe5eDebugConfig *cfg = fe5e_debug_get();
+    if (cfg && cfg->enable_5e_initiative && g_init_q.initialized) {
+        const Fe5eInitEntry *e = fe5e_init_find(&g_init_q, unit_ptr);
+        if (e) {
+            if (e->acted != 0u) return true;
+            if (e->in_active_group != 0u) {
+                return (rd32(ctx, unit_ptr + 0x94u) & 0x01u) != 0u;
+            }
+            return false; /* Upcoming turn later this round -> NOT done */
+        }
+    }
+    return (rd32(ctx, unit_ptr + 0x94u) & 0x01u) != 0u;
 }
 
 /* Called right after any unit finishes a move/attack so newly triggered packs roll Initiative immediately! */
@@ -928,6 +1087,7 @@ void f_003BCC04(Context *ctx) {
     if (is_entry && ctx->exit == EXIT_NONE) {
         if (active) {
             apply_active_group_mask(ctx);
+            process_active_group_death_saves(ctx, cfg);
             if (cfg && cfg->enable_5e_actions) {
                 fe5e_actions_on_phase_begin(ctx, g_init_q.active_faction);
             }
@@ -955,6 +1115,7 @@ void f_003BC0DC(Context *ctx) {
             if (ms >= 0x00100000u) {
                 wr8(ctx, ms + 0x08u, g_init_q.active_faction);
                 apply_active_group_mask(ctx);
+                process_active_group_death_saves(ctx, cfg);
                 if (cfg->enable_5e_actions) {
                     fe5e_actions_on_phase_begin(ctx, g_init_q.active_faction);
                 }
@@ -983,6 +1144,13 @@ void f_0039802C(Context *ctx) {
         const Fe5eDebugConfig *cfg = fe5e_debug_get();
         uint32_t ms = ctx->r[0];
         if (cfg && cfg->enable_5e_initiative && ms >= 0x00100000u) {
+            /* If Game Over was already triggered (e.g. TPK or Lord failed 3 Death Saves), end MapSeq cleanly! */
+            if (cfg->enable_5e_death_saves &&
+                call_guest_ret_init(ctx, 0x002EADE8u, f_002EADE8, ms, 0u, 0u) != 0u) {
+                ctx->r[0]  = 0u;
+                ctx->r[15] = ctx->r[14];
+                return;
+            }
             probe_dormant_ai_units(ctx, true);
 
             Fe5eInitUnitInput live[FE5E_MAX_INIT_UNITS];
@@ -1646,6 +1814,79 @@ static void draw_3d_oa_threat_circles(Context *ctx, int64_t now_ms) {
     call_guest_void(ctx, 0x002F4E70u, f_002F4E70, 0u, false);        /* Render::PopState */
 }
 
+/* Draw pulsing crimson (active Death Saves) or warm gold (Stabilized) 3D rings under BG3 Downed allies! */
+static void draw_3d_downed_rings(Context *ctx, int64_t now_ms) {
+    if (fe5e_downed_count() == 0u) return;
+    uint32_t pool_base = rd32(ctx, FE_UNIT_POOL_PTR_ADDR);
+    if (pool_base < 0x00100000u) return;
+
+    uint32_t g2d = rd32(ctx, FE_TOP2D_TARGET_GLOBAL);
+    uint32_t white_tex = (g2d >= 0x00100000u) ? rd32(ctx, g2d + 0x1Cu) : 0u;
+    if (white_tex < 0x00100000u) return;
+
+    call_guest_void(ctx, 0x002F50E4u, f_002F50E4, 0u, false);
+    call_guest_void(ctx, 0x002F501Cu, f_002F501C, 0u, false);
+    call_guest_void(ctx, 0x002F4FF0u, f_002F4FF0, 0u, true);
+    call_guest_void(ctx, 0x002F4FB0u, f_002F4FB0, 0u, true);
+    call_guest_void(ctx, 0x002F4FC8u, f_002F4FC8, 0u, true);
+    call_guest_2args(ctx, 0x002F4F84u, f_002F4F84, 1u, 0u);
+    call_guest_void(ctx, 0x002F4F9Cu, f_002F4F9C, white_tex, true);
+    call_guest_void(ctx, 0x002F4F4Cu, f_002F4F4C, 0u, false);
+
+    const int SEGS = 28;
+    const float TWO_PI = 6.283185307f;
+    float pulse = 0.5f + 0.5f * sinf((float)(now_ms % 60000LL) * 0.008f);
+
+    uint32_t u = rd32(ctx, pool_base + 0x00u);
+    int guard = 0;
+    while (u >= 0x00100000u && guard++ < 128) {
+        const Fe5eDownedEntry *de = fe5e_downed_get(u);
+        if (de) {
+            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+            uint32_t actor = rd32(ctx, u + 0x7Cu);
+            if (actor >= 0x00100000u && init_readable(ctx, actor + 0x04u, 12u)) {
+                wx = u2f(mem_read32(ctx, actor + 0x04u));
+                wy = u2f(mem_read32(ctx, actor + 0x08u));
+                wz = u2f(mem_read32(ctx, actor + 0x0Cu));
+            } else {
+                wx = (float)(int8_t)rd8(ctx, u + 0x90u) + 0.5f;
+                wz = (float)(int8_t)rd8(ctx, u + 0x91u) + 0.5f;
+            }
+            float cy = wy + 0.07f;
+            float r_in  = 0.44f;
+            float r_out = 0.56f + pulse * 0.04f;
+            uint32_t fill_rgba, ring_rgba;
+            if (de->stabilized) {
+                fill_rgba = rgba_u32(0xFF, 0xCC, 0x38, (uint8_t)(48 + (int)(pulse * 24.0f)));
+                ring_rgba = rgba_u32(0xFF, 0xDE, 0x58, 0xF0);
+            } else {
+                fill_rgba = rgba_u32(0xE8, 0x1E, 0x1E, (uint8_t)(64 + (int)(pulse * 40.0f)));
+                ring_rgba = rgba_u32(0xFF, (uint8_t)(40 + (int)(pulse * 60.0f)), 0x28, 0xF8);
+            }
+            for (int s = 0; s < SEGS; ++s) {
+                float a0 = TWO_PI * ((float)s / (float)SEGS);
+                float a1 = TWO_PI * ((float)(s + 1) / (float)SEGS);
+                float c0 = cosf(a0), s0 = sinf(a0);
+                float c1 = cosf(a1), s1 = sinf(a1);
+                emit_3d_quad(ctx,
+                    wx, cy, wz, wx, cy, wz,
+                    wx + c0 * r_in, cy, wz + s0 * r_in,
+                    wx + c1 * r_in, cy, wz + s1 * r_in,
+                    fill_rgba);
+                emit_3d_quad(ctx,
+                    wx + c0 * r_in,  cy + 0.01f, wz + s0 * r_in,
+                    wx + c1 * r_in,  cy + 0.01f, wz + s1 * r_in,
+                    wx + c0 * r_out, cy + 0.01f, wz + s0 * r_out,
+                    wx + c1 * r_out, cy + 0.01f, wz + s1 * r_out,
+                    ring_rgba);
+            }
+        }
+        u = rd32(ctx, u + 0x0Cu);
+    }
+
+    call_guest_void(ctx, 0x002F4E70u, f_002F4E70, 0u, false);
+}
+
 static void draw_overworld_turn_numbers(Context *ctx, bool draw_init_hud, bool draw_action_hud) {
     /* Never display Initiative rolls, Action HUD, or stale toasts during Battle Prep! */
     uint32_t seq_state = rd32(ctx, FE_MAP_SEQ_STATE_ADDR);
@@ -1681,11 +1922,15 @@ static void draw_overworld_turn_numbers(Context *ctx, bool draw_init_hud, bool d
             }
         }
     }
-    if (!init_ready && !show_act && !has_live_toasts) return;
+    bool has_downed = (fe5e_downed_count() > 0u);
+    if (!init_ready && !show_act && !has_live_toasts && !has_downed) return;
 
-    /* 3D Ground-Hugging OA Threat Circles (drawn in 3D Perspective pass before 2D HUD!) */
+    /* 3D Ground-Hugging OA Threat Circles & BG3 Downed Rings (drawn in 3D Perspective pass before 2D HUD!) */
     if (show_act) {
         draw_3d_oa_threat_circles(ctx, now_ms);
+    }
+    if (has_downed) {
+        draw_3d_downed_rings(ctx, now_ms);
     }
 
     /* Exact Top-Screen 2D UI Ortho pass (verified in f_003F5FA0 + f_001FC6F8 + f_001FD9B0!):
@@ -1713,42 +1958,51 @@ static void draw_overworld_turn_numbers(Context *ctx, bool draw_init_hud, bool d
     call_guest_void(ctx, 0x002F4F9Cu, f_002F4F9C, target2d, true);    /* Render::SetTarget(top2d) */
     call_guest_void(ctx, 0x002F4F4Cu, f_002F4F4C, 0u, false);         /* Render::CommitBatch */
 
-    /* Compact bottom-right Action / Bonus Action / Reaction / Movement strip (Font::SetStyle(3) = UI_S) */
+    /* Compact bottom-right Action / Bonus Action / Reaction / Movement strip (prepared here,
+     * drawn AFTER world-space turn numbers so HUD chrome always layers cleanly on top!) */
+    bool     have_act_hud = false;
+    uint32_t col_act = 0u, col_bns = 0u, col_rct = 0u, col_mov = 0u;
+    char     act_buf[12] = "";
+    const char *bns_str  = "bns";
+    const char *rct_str  = "rct";
+    char     mov_buf[44] = "";
+    bool     ghost_on    = false;
+    float    g_wx = 0.0f, g_wy = 0.0f, g_wz = 0.0f, g_rem_m = 0.0f;
+    bool     g_diff = false, g_leash = false, g_overlap = false;
+
     if (show_act) {
         uint32_t hu = pick_hud_action_unit(ctx, map_info);
         uint8_t act_l = 1u, bns_l = 1u;
         int8_t rem_m = 0, max_m = 0;
         bool partial = false, dashed = false, diseng = false;
         if (hu >= 0x00100000u && fe5e_actions_get_hud_state(ctx, hu, &act_l, &bns_l, &rem_m, &max_m, &partial, &dashed, &diseng)) {
+            have_act_hud = true;
             bool has_rct = fe5e_reactions_unit_has_reaction(hu);
             uint8_t act_max = fe5e_actions_get_max_actions(ctx, hu);
-            uint32_t col_act = (act_l >= 2u) ? rgba_u32(0x78, 0xFF, 0x9C, 0xFF)
-                             : (act_l >  0u) ? rgba_u32(0x3C, 0xE6, 0x78, 0xFF)
-                                             : rgba_u32(0x74, 0x78, 0x84, 0xD0);
-            uint32_t col_bns = (bns_l > 0u) ? rgba_u32(0xFF, 0xA0, 0x30, 0xFF) : rgba_u32(0x74, 0x78, 0x84, 0xD0);
-            uint32_t col_rct = has_rct      ? rgba_u32(0xF0, 0x78, 0xFF, 0xFF) : rgba_u32(0x74, 0x78, 0x84, 0xD0);
-            uint32_t col_mov = (rem_m > 0)  ? (dashed ? rgba_u32(0x88, 0xFF, 0xEA, 0xFF) : rgba_u32(0x68, 0xD4, 0xFF, 0xFF))
-                                            : rgba_u32(0x74, 0x78, 0x84, 0xD0);
+            col_act = (act_l >= 2u) ? rgba_u32(0x78, 0xFF, 0x9C, 0xFF)
+                    : (act_l >  0u) ? rgba_u32(0x3C, 0xE6, 0x78, 0xFF)
+                                    : rgba_u32(0x74, 0x78, 0x84, 0xD0);
+            col_bns = (bns_l > 0u) ? rgba_u32(0xFF, 0xA0, 0x30, 0xFF) : rgba_u32(0x74, 0x78, 0x84, 0xD0);
+            col_rct = has_rct      ? rgba_u32(0xF0, 0x78, 0xFF, 0xFF) : rgba_u32(0x74, 0x78, 0x84, 0xD0);
+            col_mov = (rem_m > 0)  ? (dashed ? rgba_u32(0x88, 0xFF, 0xEA, 0xFF) : rgba_u32(0x68, 0xD4, 0xFF, 0xFF))
+                                   : rgba_u32(0x74, 0x78, 0x84, 0xD0);
             bool is_thrt = fe5e_reactions_is_unit_currently_threatened(ctx, hu);
             const Fe5eDebugConfig *fm_cfg = fe5e_debug_get();
             bool use_meters = (fm_cfg && fm_cfg->enable_free_movement != 0);
             uint32_t ghost_u = 0u;
-            float g_wx = 0.0f, g_wy = 0.0f, g_wz = 0.0f, g_rem_m = 0.0f, g_bud_m = 0.0f;
-            bool g_diff = false, g_leash = false, g_overlap = false;
-            bool ghost_on = use_meters && fe5e_free_move_get_ghost_hud(
+            float g_bud_m = 0.0f;
+            ghost_on = use_meters && fe5e_free_move_get_ghost_hud(
                 ctx, &ghost_u, &g_wx, &g_wy, &g_wz, &g_rem_m, &g_bud_m, &g_diff, &g_leash, &g_overlap
             );
 
-            char act_buf[12];
             if (act_max >= 2u) {
                 snprintf(act_buf, sizeof(act_buf), "%s%u", act_l > 0u ? "ACT" : "act", (unsigned)act_l);
             } else {
                 snprintf(act_buf, sizeof(act_buf), "%s", act_l > 0u ? "ACT" : "act");
             }
-            const char *bns_str = (bns_l > 0u) ? "BNS" : "bns";
-            const char *rct_str = has_rct      ? "RCT" : "rct";
+            bns_str = (bns_l > 0u) ? "BNS" : "bns";
+            rct_str = has_rct      ? "RCT" : "rct";
 
-            char mov_buf[44];
             if (use_meters) {
                 float disp_rem_m = (ghost_on && ghost_u == hu) ? g_rem_m : (fe5e_actions_get_remaining_mov_f(ctx, hu) * 1.5f);
                 float disp_max_m = fe5e_actions_get_total_mov_f(ctx, hu) * 1.5f;
@@ -1763,87 +2017,10 @@ static void draw_overworld_turn_numbers(Context *ctx, bool draw_init_hud, bool d
                 else if (diseng) snprintf(mov_buf, sizeof(mov_buf), "MOV %d/%d SAFE%s", (int)rem_m, (int)max_m, is_thrt ? " THRT" : "");
                 else             snprintf(mov_buf, sizeof(mov_buf), "MOV %d/%d%s",      (int)rem_m, (int)max_m, is_thrt ? " THRT" : "");
             }
-
-            call_guest_void(ctx, 0x00302690u, f_00302690, 3u, true); /* Font::SetStyle(3 = UI_S) */
-            float w_act = measure_map_label(ctx, act_buf);
-            float w_bns = measure_map_label(ctx, bns_str);
-            float w_rct = measure_map_label(ctx, rct_str);
-            float w_mov = measure_map_label(ctx, mov_buf);
-            const float tok_gap = 6.0f;
-            float total_w = w_act + tok_gap + w_bns + tok_gap + w_rct + tok_gap + w_mov;
-            float x0 = 394.0f - total_w;
-            if (x0 < 6.0f) x0 = 6.0f;
-            const float ay = 224.0f;
-
-            draw_map_label(ctx, x0,                                              ay, col_act, act_buf);
-            draw_map_label(ctx, x0 + w_act + tok_gap,                            ay, col_bns, bns_str);
-            draw_map_label(ctx, x0 + w_act + tok_gap + w_bns + tok_gap,          ay, col_rct, rct_str);
-            draw_map_label(ctx, x0 + w_act + tok_gap + w_bns + tok_gap + w_rct + tok_gap, ay, col_mov, mov_buf);
-            call_guest_void(ctx, 0x00302690u, f_00302690, 2u, true); /* Restore Font::SetStyle(2 = UI_M) */
-
-            /* Compact live meter tag floating right above the steerable ghost! */
-            if (ghost_on) {
-                float gsx = 0.0f, gsy = 0.0f;
-                if (project_world_to_screen(ctx, camera, g_wx, g_wy + 1.05f, g_wz, &gsx, &gsy)) {
-                    char gtag[24];
-                    uint32_t gcol;
-                    if (g_overlap) {
-                        snprintf(gtag, sizeof(gtag), "BLOCKED");
-                        gcol = rgba_u32(0xFF, 0x58, 0x58, 0xFF);
-                    } else if (g_leash || g_rem_m < 0.05f) {
-                        snprintf(gtag, sizeof(gtag), "0.0m MAX");
-                        gcol = rgba_u32(0xFF, 0xD2, 0x48, 0xFF);
-                    } else if (g_diff) {
-                        snprintf(gtag, sizeof(gtag), "%.1fm 2x", g_rem_m);
-                        gcol = rgba_u32(0xFF, 0xC8, 0x50, 0xFF);
-                    } else {
-                        snprintf(gtag, sizeof(gtag), "%.1fm", g_rem_m);
-                        gcol = rgba_u32(0x9A, 0xF4, 0xFF, 0xFF);
-                    }
-                    float gx_px = gsx - (float)strlen(gtag) * 3.0f;
-                    if (gx_px < 4.0f) gx_px = 4.0f;
-                    if (gx_px > 340.0f) gx_px = 340.0f;
-                    draw_map_label(ctx, gx_px, gsy - 16.0f, gcol, gtag);
-                }
-            }
         }
     }
 
-    /* Live BG3 Opportunity Attack ("OA!") warning over any enemy threatened along hovered move path! */
-    if (show_act) {
-        uint32_t oa_reactors[16];
-        int oa_n = fe5e_reactions_preview_oa_threats(ctx, oa_reactors, 16);
-        if (oa_n > 0) {
-            /* Pulsing bright red warning tag above every enemy who would OA this path */
-            uint8_t pulse_g = ((now_ms / 180LL) & 1LL) ? 0x38u : 0x88u;
-            uint32_t oa_col = rgba_u32(0xFF, pulse_g, 0x38, 0xFF);
-            call_guest_void(ctx, 0x00302690u, f_00302690, 3u, true); /* Font::SetStyle(3 = UI_S) */
-            const char *oa_warn = "OA RISK! (Disengage)";
-            float oa_x = 394.0f - measure_map_label(ctx, oa_warn);
-            if (oa_x < 6.0f) oa_x = 6.0f;
-            draw_map_label(ctx, oa_x, 211.0f, oa_col, oa_warn);
-            call_guest_void(ctx, 0x00302690u, f_00302690, 2u, true); /* Restore Font::SetStyle(2 = UI_M) */
-            for (int oi = 0; oi < oa_n; ++oi) {
-                uint32_t ru = oa_reactors[oi];
-                float wx = 0.0f, wy = 0.0f, wz = 0.0f;
-                uint32_t actor = rd32(ctx, ru + 0x7Cu);
-                if (actor >= 0x00100000u && init_readable(ctx, actor + 0x04u, 12u)) {
-                    wx = u2f(mem_read32(ctx, actor + 0x04u));
-                    wy = u2f(mem_read32(ctx, actor + 0x08u));
-                    wz = u2f(mem_read32(ctx, actor + 0x0Cu));
-                } else {
-                    wx = (float)(int8_t)rd8(ctx, ru + 0x90u) + 0.5f;
-                    wz = (float)(int8_t)rd8(ctx, ru + 0x91u) + 0.5f;
-                }
-                float sx = 0.0f, sy = 0.0f;
-                if (project_world_to_screen(ctx, camera, wx, wy + 1.05f, wz, &sx, &sy)) {
-                    draw_map_label(ctx, sx - 11.0f, sy - 16.0f, oa_col, "OA!");
-                }
-            }
-        }
-    }
-
-    /* Project every live unit in the Initiative queue and draw its Turn Order number right next to it! */
+    /* 1. World-space Layer (bottom): Turn Order numbers next to every unit in the Initiative queue */
     uint32_t drawn_badges = 0u;
     float first_wx = 0.0f, first_wy = 0.0f, first_wz = 0.0f, first_sx = 0.0f, first_sy = 0.0f;
     bool have_first = false;
@@ -1914,7 +2091,57 @@ static void draw_overworld_turn_numbers(Context *ctx, bool draw_init_hud, bool d
         draw_map_label(ctx, sx + 7.0f, sy - 11.0f, col, badge);
     }
 
-    /* Render floating 3D-tracked overworld action toasts ("DASH!", "DISENGAGE", "ITEM (BNS)", etc.) */
+    /* 2. World-space Floating Tags: Ghost meter, enemy "OA!" markers, and rising action toasts */
+    if (have_act_hud && ghost_on) {
+        float gsx = 0.0f, gsy = 0.0f;
+        if (project_world_to_screen(ctx, camera, g_wx, g_wy + 1.05f, g_wz, &gsx, &gsy)) {
+            char gtag[24];
+            uint32_t gcol;
+            if (g_overlap) {
+                snprintf(gtag, sizeof(gtag), "BLOCKED");
+                gcol = rgba_u32(0xFF, 0x58, 0x58, 0xFF);
+            } else if (g_leash || g_rem_m < 0.05f) {
+                snprintf(gtag, sizeof(gtag), "0.0m MAX");
+                gcol = rgba_u32(0xFF, 0xD2, 0x48, 0xFF);
+            } else if (g_diff) {
+                snprintf(gtag, sizeof(gtag), "%.1fm 2x", g_rem_m);
+                gcol = rgba_u32(0xFF, 0xC8, 0x50, 0xFF);
+            } else {
+                snprintf(gtag, sizeof(gtag), "%.1fm", g_rem_m);
+                gcol = rgba_u32(0x9A, 0xF4, 0xFF, 0xFF);
+            }
+            float gx_px = gsx - (float)strlen(gtag) * 3.0f;
+            if (gx_px < 4.0f) gx_px = 4.0f;
+            if (gx_px > 340.0f) gx_px = 340.0f;
+            draw_map_label(ctx, gx_px, gsy - 16.0f, gcol, gtag);
+        }
+    }
+
+    uint32_t oa_reactors[16];
+    int oa_n = show_act ? fe5e_reactions_preview_oa_threats(ctx, oa_reactors, 16) : 0;
+    uint32_t oa_col = 0u;
+    if (oa_n > 0) {
+        uint8_t pulse_g = ((now_ms / 180LL) & 1LL) ? 0x38u : 0x88u;
+        oa_col = rgba_u32(0xFF, pulse_g, 0x38, 0xFF);
+        for (int oi = 0; oi < oa_n; ++oi) {
+            uint32_t ru = oa_reactors[oi];
+            float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+            uint32_t actor = rd32(ctx, ru + 0x7Cu);
+            if (actor >= 0x00100000u && init_readable(ctx, actor + 0x04u, 12u)) {
+                wx = u2f(mem_read32(ctx, actor + 0x04u));
+                wy = u2f(mem_read32(ctx, actor + 0x08u));
+                wz = u2f(mem_read32(ctx, actor + 0x0Cu));
+            } else {
+                wx = (float)(int8_t)rd8(ctx, ru + 0x90u) + 0.5f;
+                wz = (float)(int8_t)rd8(ctx, ru + 0x91u) + 0.5f;
+            }
+            float sx = 0.0f, sy = 0.0f;
+            if (project_world_to_screen(ctx, camera, wx, wy + 1.05f, wz, &sx, &sy)) {
+                draw_map_label(ctx, sx - 11.0f, sy - 16.0f, oa_col, "OA!");
+            }
+        }
+    }
+
     if (draw_action_hud) {
         for (int ti = 0; ti < FE5E_MAX_ACTION_TOASTS; ++ti) {
             Fe5eActionToast *t = &g_toasts[ti];
@@ -1950,28 +2177,132 @@ static void draw_overworld_turn_numbers(Context *ctx, bool draw_init_hud, bool d
             float sx = 0.0f, sy = 0.0f;
             if (project_world_to_screen(ctx, camera, wx, wy + 1.15f, wz, &sx, &sy)) {
                 uint32_t col = (t->rgba & 0x00FFFFFFu) | ((uint32_t)alpha << 24);
-                float tx = sx - (float)strlen(t->label) * 3.0f;
+                float tw = measure_map_label(ctx, t->label);
+                float tx = sx - tw * 0.5f;
                 if (tx < 4.0f) tx = 4.0f;
-                if (tx > 320.0f) tx = 320.0f;
+                if (tx + tw > 394.0f) tx = 394.0f - tw;
+                if (tx < 4.0f) tx = 4.0f;
                 draw_map_label(ctx, tx, sy - 16.0f - rise_px, col, t->label);
             }
         }
+    }
 
-        /* Compact top-right action pill so off-screen / fast AI actions are always visible */
-        if (g_last_banner_text[0] != '\0') {
-            int64_t bel = now_ms - g_last_banner_ms;
-            if (bel >= 0 && bel < 2400LL) {
-                float bp = (float)bel / 2400.0f;
-                uint8_t ba = (bp < 0.75f) ? 0xFFu : (uint8_t)(255.0f * (1.0f - (bp - 0.75f) / 0.25f));
-                if (ba >= 12u) {
-                    uint32_t bcol = (g_last_banner_rgba & 0x00FFFFFFu) | ((uint32_t)ba << 24);
-                    float bx = 392.0f - (float)strlen(g_last_banner_text) * 6.5f;
-                    if (bx < 200.0f) bx = 200.0f;
-                    draw_map_label(ctx, bx, 4.0f, bcol, g_last_banner_text);
+    /* 2b. BG3 Downed Death Saving Throw pips floating above every Downed unit! */
+    if (has_downed) {
+        uint32_t pool_base = rd32(ctx, FE_UNIT_POOL_PTR_ADDR);
+        if (pool_base >= 0x00100000u) {
+            call_guest_void(ctx, 0x00302690u, f_00302690, 3u, true); /* UI_S */
+            uint32_t du = rd32(ctx, pool_base + 0x00u);
+            int guard = 0;
+            while (du >= 0x00100000u && guard++ < 128) {
+                const Fe5eDownedEntry *de = fe5e_downed_get(du);
+                if (de) {
+                    float wx = 0.0f, wy = 0.0f, wz = 0.0f;
+                    uint32_t actor = rd32(ctx, du + 0x7Cu);
+                    if (actor >= 0x00100000u && init_readable(ctx, actor + 0x04u, 12u)) {
+                        wx = u2f(mem_read32(ctx, actor + 0x04u));
+                        wy = u2f(mem_read32(ctx, actor + 0x08u));
+                        wz = u2f(mem_read32(ctx, actor + 0x0Cu));
+                    } else {
+                        wx = (float)(int8_t)rd8(ctx, du + 0x90u) + 0.5f;
+                        wz = (float)(int8_t)rd8(ctx, du + 0x91u) + 0.5f;
+                    }
+                    float sx = 0.0f, sy = 0.0f;
+                    if (project_world_to_screen(ctx, camera, wx, wy + 1.15f, wz, &sx, &sy)) {
+                        if (de->stabilized) {
+                            const char *st_s = "STABLE";
+                            float tw = measure_map_label(ctx, st_s);
+                            draw_map_label(ctx, sx - tw * 0.5f, sy - 14.0f, rgba_u32(0xFF, 0xDE, 0x58, 0xFF), st_s);
+                        } else {
+                            char ok_s[8], fl_s[8];
+                            snprintf(ok_s, sizeof(ok_s), "%c%c%c",
+                                     de->successes >= 1u ? 'O' : '.',
+                                     de->successes >= 2u ? 'O' : '.',
+                                     de->successes >= 3u ? 'O' : '.');
+                            snprintf(fl_s, sizeof(fl_s), "%c%c%c",
+                                     de->failures >= 1u ? 'X' : '.',
+                                     de->failures >= 2u ? 'X' : '.',
+                                     de->failures >= 3u ? 'X' : '.');
+                            float w_ok = measure_map_label(ctx, ok_s);
+                            float w_fl = measure_map_label(ctx, fl_s);
+                            float tot  = w_ok + 4.0f + w_fl;
+                            float px   = sx - tot * 0.5f;
+                            draw_map_label(ctx, px,              sy - 14.0f, rgba_u32(0x50, 0xFF, 0x98, 0xFF), ok_s);
+                            draw_map_label(ctx, px + w_ok + 4.0f, sy - 14.0f, rgba_u32(0xFF, 0x44, 0x38, 0xFF), fl_s);
+                        }
+                    }
                 }
-            } else {
-                g_last_banner_text[0] = '\0';
+                du = rd32(ctx, du + 0x0Cu);
             }
+            call_guest_void(ctx, 0x00302690u, f_00302690, 2u, true); /* Restore UI_M */
+        }
+    }
+
+    /* 3. Screen-space HUD Layer (topmost, always renders cleanly ABOVE world-space turn numbers!):
+     *    - Bottom-right Action Economy strip (ACT / BNS / RCT / MOV)
+     *    - OA RISK! warning banner above the Action strip
+     *    - Top-right Action / Opportunity Attack banner (drops cleanly beneath the native
+     *      top-right Unit Name Plate whenever that plate is occupying the corner!) */
+    if (have_act_hud) {
+        call_guest_void(ctx, 0x00302690u, f_00302690, 3u, true); /* Font::SetStyle(3 = UI_S) */
+        float w_act = measure_map_label(ctx, act_buf);
+        float w_bns = measure_map_label(ctx, bns_str);
+        float w_rct = measure_map_label(ctx, rct_str);
+        float w_mov = measure_map_label(ctx, mov_buf);
+        const float tok_gap = 6.0f;
+        float total_w = w_act + tok_gap + w_bns + tok_gap + w_rct + tok_gap + w_mov;
+        float x0 = 394.0f - total_w;
+        if (x0 < 6.0f) x0 = 6.0f;
+        const float ay = 224.0f;
+
+        draw_map_label(ctx, x0,                                                           ay, col_act, act_buf);
+        draw_map_label(ctx, x0 + w_act + tok_gap,                                         ay, col_bns, bns_str);
+        draw_map_label(ctx, x0 + w_act + tok_gap + w_bns + tok_gap,                       ay, col_rct, rct_str);
+        draw_map_label(ctx, x0 + w_act + tok_gap + w_bns + tok_gap + w_rct + tok_gap,     ay, col_mov, mov_buf);
+        call_guest_void(ctx, 0x00302690u, f_00302690, 2u, true); /* Restore Font::SetStyle(2 = UI_M) */
+    }
+
+    if (oa_n > 0) {
+        call_guest_void(ctx, 0x00302690u, f_00302690, 3u, true); /* Font::SetStyle(3 = UI_S) */
+        const char *oa_warn = "OA RISK! (Disengage)";
+        float oa_x = 394.0f - measure_map_label(ctx, oa_warn);
+        if (oa_x < 6.0f) oa_x = 6.0f;
+        draw_map_label(ctx, oa_x, 211.0f, oa_col, oa_warn);
+        call_guest_void(ctx, 0x00302690u, f_00302690, 2u, true); /* Restore Font::SetStyle(2 = UI_M) */
+    }
+
+    /* BG3 Throw Aiming bottom-center HUD preview banner */
+    {
+        extern bool fe5e_throw_ui_get_hud_banner(char *out_l1, size_t n1, char *out_l2, size_t n2, uint32_t *out_rgba);
+        char th_l1[96], th_l2[64];
+        uint32_t th_col = 0u;
+        if (fe5e_throw_ui_get_hud_banner(th_l1, sizeof(th_l1), th_l2, sizeof(th_l2), &th_col)) {
+            call_guest_void(ctx, 0x00302690u, f_00302690, 3u, true); /* Font::SetStyle(3 = UI_S) */
+            float w1 = measure_map_label(ctx, th_l1);
+            float w2 = measure_map_label(ctx, th_l2);
+            float x1 = (400.0f - w1) * 0.5f;
+            float x2 = (400.0f - w2) * 0.5f;
+            if (x1 < 6.0f) x1 = 6.0f;
+            if (x2 < 6.0f) x2 = 6.0f;
+            draw_map_label(ctx, x1, 198.0f, th_col, th_l1);
+            draw_map_label(ctx, x2, 211.0f, rgba_u32(0xE8, 0xF0, 0xFF, 0xFF), th_l2);
+            call_guest_void(ctx, 0x00302690u, f_00302690, 2u, true); /* Restore Font::SetStyle(2 = UI_M) */
+        }
+    }
+
+    if (draw_action_hud && g_last_banner_text[0] != '\0') {
+        int64_t bel = now_ms - g_last_banner_ms;
+        if (bel >= 0 && bel < 2400LL) {
+            float bp = (float)bel / 2400.0f;
+            uint8_t ba = (bp < 0.75f) ? 0xFFu : (uint8_t)(255.0f * (1.0f - (bp - 0.75f) / 0.25f));
+            if (ba >= 12u) {
+                uint32_t bcol = (g_last_banner_rgba & 0x00FFFFFFu) | ((uint32_t)ba << 24);
+                call_guest_void(ctx, 0x00302690u, f_00302690, 3u, true); /* Font::SetStyle(3 = UI_S) */
+                draw_map_label(ctx, 6.0f, 224.0f, bcol, g_last_banner_text);
+                call_guest_void(ctx, 0x00302690u, f_00302690, 2u, true); /* Restore Font::SetStyle(2 = UI_M) */
+            }
+        } else {
+            g_last_banner_text[0] = '\0';
         }
     }
 
@@ -1999,11 +2330,27 @@ static void draw_overworld_turn_numbers(Context *ctx, bool draw_init_hud, bool d
 extern void fe5e_free_move_pre_map_render(Context *ctx);
 extern void fe5e_free_move_post_map_render(Context *ctx);
 
+/* Mirrors ProcMapRender::Draw (f_001C3850)'s own visibility gate so overworld turn
+ * numbers, rings, and map HUD NEVER bleed onto 3D Battle Animations or story cutscenes! */
+static bool is_map_scene_visible(Context *ctx) {
+    uint32_t mgr_gptr = rd32(ctx, 0x001C3894u);
+    uint32_t mgr      = (mgr_gptr >= 0x00100000u) ? rd32(ctx, mgr_gptr) : 0u;
+    if (mgr < 0x00100000u) return false;
+    if ((rd8(ctx, mgr + 0x24u) & 1u) != 0u) return false; /* Hidden during 3D Battle / Cutscene */
+    if (rd32(ctx, mgr + 0x30u) != 0u) return false;       /* Blocking full-screen scene active */
+    uint32_t mi_gptr  = rd32(ctx, 0x001C3898u);
+    uint32_t mi       = (mi_gptr >= 0x00100000u) ? rd32(ctx, mi_gptr) : 0u;
+    return (mi >= 0x00100000u);
+}
+
 void f_001C3850(Context *ctx) {
     if (ctx->r[15] == 0x001C3850u) {
-        g_map_render_in_progress = true;
-        fe5e_sync_bow_ranges(ctx);
-        fe5e_free_move_pre_map_render(ctx);
+        bool map_vis = is_map_scene_visible(ctx);
+        g_map_render_in_progress = map_vis;
+        if (map_vis) {
+            fe5e_sync_bow_ranges(ctx);
+            fe5e_free_move_pre_map_render(ctx);
+        }
     }
     __orig_f_001C3850(ctx);
 
@@ -2013,6 +2360,13 @@ void f_001C3850(Context *ctx) {
         fe5e_free_move_post_map_render(ctx);
         const Fe5eDebugConfig *cfg = fe5e_debug_get();
         if (cfg) {
+            /* Vanilla MapModel::Update (f_003F3F44) sets skip_top_clear=2 assuming the fixed
+             * -50 deg camera never sees past the map border. With 360° Free Camera, pitching low
+             * on indoor maps (e.g. Ch. 6) exposes the uncleared shared VRAM framebuffer holding
+             * the Bottom Screen! Resetting 2 -> 0 forces f_003158B4 to clear Top Screen to black. */
+            if (cfg->enable_free_camera && rd8(ctx, FE_SKIP_TOP_CLEAR_ADDR) == 2u) {
+                wr8(ctx, FE_SKIP_TOP_CLEAR_ADDR, 0u);
+            }
             bool draw_init = (cfg->enable_5e_initiative != 0 && cfg->show_overworld_turn_nums != 0);
             bool draw_act  = (cfg->enable_5e_actions != 0);
             if (draw_init || draw_act) {

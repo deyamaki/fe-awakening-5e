@@ -1,8 +1,8 @@
 ---
 doc_type: design-plan
 pillar: pillar-1-combat-5e
-status: planned
-updated: 2026-12-22
+status: implemented
+updated: 2026-12-25
 tags:
   - design
   - bg3

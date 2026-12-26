@@ -158,21 +158,29 @@ All **202 items** are data-driven from [`data/weapons_5e.json`](data/weapons_5e.
   - **Divine (`Radiant`):** Book of Naga `2d8` (`19–20`).
 - **Stones:** Beaststone `1d8` / Beaststone+ `1d10` (Finesse); Dragonstone `1d10` / Dragonstone+ `2d6` (STR, Force).
 
-### Weapon Enhancement, Weapon Rank Mastery & WEXP Pacing
+### Weapon Enhancement, Weapon Proficiency `+` Sub-Tiers & Padded `201`-WEXP Track
 - **Weapon Tier Enhancement (added to Attack Roll, Spell Save DC, and Flat Damage):**
   - **Common (`+0`):** E/D-Rank (Bronze, Iron)
   - **Uncommon (`+1`):** C-Rank (Steel, Arc tomes)
   - **Rare (`+2`):** B-Rank (Silver)
   - **Very Rare / Legendary (`+3`):** A-Rank (Brave, Regalia) or high-might Prf weapons (`might >= 13`)
-- **Character Weapon Rank Mastery:**
-  - **E / D Rank:** `+0` Hit / `+0` Dmg
-  - **C Rank:** `+0` Hit / **`+1` Dmg**
-  - **B Rank:** `+0` Hit / **`+2` Dmg**
-  - **A Rank:** **`+1` Hit** / **`+3` Dmg**
-- **Weapon EXP (WEXP) Pacing:**
-  - **Staves:** Full vanilla WEXP (`+2`, or `+4` with Discipline).
-  - **Weapons (E → D Rank):** Full vanilla WEXP (`+2`) so fresh classes/weapons don't get stuck in E-rank.
-  - **Weapons (D → C → B → A Rank):** **Halved combat WEXP** (`+2` → `+1`, Discipline `+4` → `+2`) so Rank Mastery scales smoothly across the campaign.
+- **Weapon Proficiency `+` Sub-Tiers (`E → D → D+ → C → C+ → B → B+ → A → A+`, Padded `201` WEXP Track):**
+  - Base letter ranks unlock **equipping** that weapon tier at **`+0` mastery**; mastering the `+` sub-tier (gold **`+`** badge on the Bottom-Screen rank pill + gold rank-up toast) unlocks **Tier-Matched Rank Mastery** (matching the equipped weapon's tier up to the unit's mastered `+` tier):
+
+| Rank | WEXP Threshold | Unlocks | Rank Mastery Bonus (on `+` Sub-Tier) |
+| :---: | :---: | :--- | :--- |
+| **`E`** | `1–15` | Equip E-rank weapons | `+0` Hit / `+0` Dmg |
+| **`D`** | `16–35` | Equip D-rank weapons | `+0` Hit / `+0` Dmg |
+| **`D+`** | `36–55` | D-tier mastery | `+0` Hit / **`+1` Dmg** |
+| **`C`** | `56–80` | Equip C-rank weapons | *(inherits `D+`)* |
+| **`C+`** | `81–105` | C-tier mastery | `+0` Hit / **`+2` Dmg** |
+| **`B`** | `106–135` | Equip B-rank weapons | *(inherits `C+`)* |
+| **`B+`** | `136–165` | B-tier mastery | **`+1` Hit** / **`+2` Dmg** |
+| **`A`** | `166–200` | Equip A-rank weapons | *(inherits `B+`)* |
+| **`A+`** | `201` (MAX) | A-tier mastery | **`+1` Hit** / **`+3` Dmg** |
+
+  - **Recruit Starting Ranks Preserved:** Every character's developer-intended starting weapon rank (`PersonData + 0x3E` / `JobData + 0x54`) is automatically remapped onto the padded `201`-WEXP scale when joining (e.g., Lon'qu still joins at **`C = 56` Swords** able to immediately wield his Killing Edge), and existing saves are auto-repaired up to each character's minimum starting rank.
+  - **Weapon EXP (WEXP) Pacing:** Staves (`+2`, `+4` w/ Discipline) and E→D weapons (`+2`) stay at full vanilla gain; D+ combat WEXP is paced at `+1` (`+2` w/ Discipline).
 
 ### Bounded 5e Weapon Forging
 Vanilla forging (`8` pips / `+5 Mt / +25 Hit / +15 Crit`) is replaced with a bounded 5e forge system, reflected live in the Forge UI:
@@ -307,20 +315,32 @@ All 25 skills have updated in-game tooltips and reflect live on both the Battle 
 - **Mid-Round Slot Rule:** Newly spawned reinforcements or newly aggroed enemies roll initiative immediately; if their score would have already passed in the current round, they wait until next round (while Player reinforcements get fair immediate placement).
 - **Chapter 5 Round-1 Opening Priority:** In Chapter 5 (`CID_005`), **Ricken** and **Maribelle** are guaranteed to act first on **Round 1 only**, and dormant corner Wyvern aggro probing is deferred until they finish moving so they aren't unfairly sniped before you can react. On Round 2+, they sort normally by Initiative.
 
-### BG3 Action Economy & Split Movement
+### BG3 Grouped Unit Command Menu, Action Economy & Split Movement
 Every unit starts each turn with:
 - **Main Actions (`ACT`):** **`1`** for Base (unpromoted) classes; **`2` Main Actions for Promoted / Master Classes** *(applies to BOTH Player and AI! Using a Master Seal mid-turn immediately grants your 2nd Action!)*.
 - **Bonus Action (`BNS`):** **`1`** per turn.
 - **Reaction (`RCT`):** **`1`** per round (refreshes at the start of the unit's turn / new round).
-- **Split Movement (`MOV`):** Move partway, attack/cast/drink a potion, and spend your remaining meters afterward (up to your full movement pool).
+- **Split Movement (`MOV`):** Move partway (pressing `A` commits continuous movement directly without forcing a Wait popup!), press **`[Y]`** to open the grouped Unit Command Menu, act, and spend your remaining meters afterward.
 
-| Action Category | Commands |
+The Unit Command Menu is organized into **BG3 Action Economy categories** with stacked cascading submenus (`Action` / `Bonus` / `Free` / `Wait`; categories automatically gray out when their resource is spent, and pressing `B` from Target/Weapon Select returns cleanly to the exact submenu item chosen):
+
+| Menu Category | Commands |
 | :--- | :--- |
-| **Main Action (`ACT`)** | `Attack`, `Dash`, `Disengage`, `Pair Up`, `Dance`, all Staves **except Physic** |
-| **Bonus Action (`BNS`)** | `Physic` *(Healing Word)*, `Items` *(Vulnerary/Concoction/Elixir/Tonics/Boosters/Seals)*, `Rally`, `Door`, `Chest`, `Visit` |
-| **Free Action** | `Talk`, `Switch` *(preserves spent actions)*, `Equip`, `Discard`, plus **1×/turn each** of `Trade`, `Convoy`, and `Transfer` |
-| **End Turn** | `Wait`, `Separate` *(unless `separate_is_bonus_action = 1`)* |
+| **`Action` (`ACT`)** | `Attack`, all Staves **except Physic**, **`Help`** *(revive Downed ally)*, **`Throw`** *(splash Potion/Tonic)*, `Dance`, `Pair Up` *(Lead pays `-50% Mov` or `BNS`)*, `Dash`, `Disengage` |
+| **`Bonus` (`BNS`)** | `Item` *(when carrying consumables: Potions/Tonics/Boosters/Seals)*, `Physic` *(Healing Word)*, `Rally`, `Door`, `Chest`, `Visit`, `[Separate if bonus]` |
+| **`Free`** | `Talk`, `Switch` *(locked on initial Pair-Up turn; reserves `BNS` when switching before acting)*, `Item` *(Equip/Discard)*, plus **1×/turn each** of `Trade`, `Convoy`, and `Transfer` |
+| **`Wait`** | End unit's turn (plus `Separate` if `separate_is_bonus_action = 0`) |
 
+- **BG3 Item Throwing (`Action → Throw` — Main Action):**
+  - Available whenever a unit carries a Healing Potion (**Vulnerary**, **Concoction**, **Elixir**) or Stat Tonic (**HP / Str / Mag / Skl / Spd / Lck / Def / Res Tonic**).
+  - Opens a cascading item picker and transitions into **Live 3D Parabolic Aiming** (STR-scaled range **`4.0u–7.5u`** / `6.0m–11.25m`, **`1.65u`** / `~2.5m` splash radius, live ally highlight rings & HUD preview; press `A` to throw, `B` to return cleanly to `Action → Throw` with zero Action/item spent).
+  - **Whole-Bottle Healing Potions:** Throws the **entire bottle** (consuming all `N` remaining uses in the slot) and scales the healing dice by `N` — e.g., a 2-use **Vulnerary** rolls **`4d4 + 4`** (`8–20 HP`, matching a Concoction), 1-use rolls **`2d4 + 2`**, **Concoction** rolls **`N × (4d4 + 4)`**, and **Elixir** rolls **`N × (8d4 + 8)`**. Splashes all friendly units inside the radius and **revives BG3 Downed allies** with `BNS + MOV` ready immediately!
+  - **Half-Strength Splash Tonics:** Thrown Stat Tonics splash all conscious allies in the `1.65u` radius at **half strength** (non-stacking per stat/map so group-buffing can't be abused): **`+2 Max HP`** (+2 current HP) for **HP Tonic**, and **`+1`** for **Str / Mag / Skl / Spd / Lck / Def / Res Tonics** for the rest of the map.
+- **BG3 Downed State, Death Saving Throws & `Help` Revive (`enable_5e_death_saves = 1`):**
+  - When a Player unit (including Chrom/Robin) drops to `0 HP`, they fall **Downed** (visually `0 HP`, pulsing crimson ground ring, Pair-Up partner auto-Separates, instant Game Over only on full-party TPK).
+  - At the start of each of their turns while Downed, they roll an automatic **`1d20` Death Saving Throw**: `10–19` = `+1` Success (`3` = **Stabilized**), `2–9` = `+1` Failure (`3` = permanent death), **`Nat 20`** = instant revive at `1 HP`, **`Nat 1`** = `+2` Failures.
+  - Attacks targeting an already-Downed unit are guaranteed **Coup-de-Grâce** auto-Crits (bypassing AC/deflection/saves) and inflict Death Save Failures.
+  - **Revive Rules (Unified BG3 Economy):** Reviving a Downed ally via **`Action → Help`** (within `2.0u` / `3.0m`), a **Healing Staff / Fortify**, a **Thrown Healing Potion**, or a **`Nat 20` Death Save** wakes them immediately in the active group with **Bonus Action + full Movement (`ACT = 0, BNS = 1`)** so they can reposition and drink a potion right away.
 - **Cancelable Additive `Dash`:** Selecting `Dash` enters a preview adding **`+base Mov`** on top of your remaining meters (even if you have `0m` left!). Your Action is **not spent** until you confirm movement — pressing **`B`** cancels cleanly with a full refund.
 - **`Disengage`:** Spends `1` Main Action to become **immune to Opportunity Attacks** for the rest of the turn.
 
@@ -361,6 +381,9 @@ Every unit starts each turn with:
   - `+5..+7` levels higher: **20%**
   - `+8..+11` levels higher: **10%**
   - `+12+` levels higher *(e.g. Frederick behind Chrom)*: **5%** (min `+1 EXP`)
+- **2× Support Progression Pacing & Support Menu Progress Bar:**
+  - All Partner Support rank point thresholds are **doubled** (e.g., Normal `3/7/12/18` → **`5/12/21/32`**, preserving Awakening's `+1` conversation step), and end-of-map Family (Parent-Child / Sibling) support heart gains are halved to match.
+  - Every recruited row in the **Support Menu** displays a native visual **Support EXP progress bar** beneath the `C / B / A / S` badges (**rose-pink** while building, **bright gold** when the next conversation is READY, **sky-cyan** when MAXED).
 - **Camp Catch-Up EXP (`[Y]` Button in Battle Prep / Camp, `enable_camp_catchup_exp = 1`):**
   - Computes your **Active Main Squad Median Level** (using your top 4–8 active units and filtering out early Jagen outliers like Frederick so neither a huge bench nor an early Paladin skews the target).
   - Pressing **`Y`** lets underleveled units catch up toward **`(Active Median - 2)`** in a **single instant batch screen**, preserving exact per-level stat growths and **automatically learning every intermediate class skill** (zero skipped skills; never auto-promotes past Lv 20).

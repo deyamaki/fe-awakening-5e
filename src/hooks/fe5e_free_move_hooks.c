@@ -2,11 +2,13 @@
 #include "fe5e_ai_free_move.h"
 #include "fe5e_camera.h"
 #include "fe5e_debug.h"
+#include "fe5e_downed.h"
 #include "fe5e_free_move.h"
 #include "fe5e_hooks.h"
 #include "fe5e_log.h"
 #include "fe5e_reactions.h"
 #include "fe5e_rules.h"
+#include "fe5e_throw.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -60,9 +62,12 @@ extern void __orig_f_002CBC3C(Context *ctx); /* MapBattle::GlideActorToPos */
 extern void __orig_f_003F7738(Context *ctx); /* MapGrid::Draw */
 extern void __orig_f_002DC7F4(Context *ctx); /* MapCursor::Tick */
 extern void __orig_f_00177C50(Context *ctx); /* MapSeqHuman::SelectUnitAtCursor */
+extern void __orig_f_0017697C(Context *ctx); /* MapSeqHuman::ToggleEnemyDangerRange */
+extern void __orig_f_002DD704(Context *ctx); /* MapSeqHuman::FindNextCycleUnit */
 extern void __orig_f_003F2A3C(Context *ctx); /* MapCursor::JumpToTile */
 extern void __orig_f_002DACB8(Context *ctx); /* MapMove::CheckAmbushCollision */
 extern void __orig_f_002DD5D4(Context *ctx); /* MapTarget::Build */
+extern void __orig_f_001FF178(Context *ctx); /* MapSeqTargetSelect::Tick */
 extern void __orig_f_0021E404(Context *ctx); /* MapSeqAI::BuildMovePath */
 extern void __orig_f_001608E0(Context *ctx); /* MapSeqMind::MoveActor */
 extern void __orig_f_001784C4(Context *ctx); /* MapSeqHuman::OnConfirmPrep */
@@ -134,6 +139,7 @@ extern float fe5e_camera_get_yaw_deg(void);
 extern float fe5e_camera_get_unit_facing_deg(uint32_t unit_ptr);
 extern void  fe5e_camera_set_unit_facing_deg(uint32_t unit_ptr, float world_deg);
 extern float fe5e_actions_get_remaining_mov_f(Context *ctx, uint32_t unit_ptr);
+extern void  fe5e_actions_arm_bg3_direct_move(void);
 extern void  fe5e_actions_clear_unit_state(uint32_t unit_ptr);
 extern bool  fe5e_actions_is_ai_followup(uint32_t unit_ptr, bool *out_dashed);
 extern bool  fe5e_actions_is_disengaged(uint32_t unit_ptr);
@@ -184,9 +190,55 @@ typedef struct Fe5eWalkPlayback {
 
 static Fe5eWalkPlayback g_walk;
 
+/* Experimental BG3 Direct Move + [Y] Unit Command Menu state */
+static uint32_t g_bg3_y_menu_unit       = 0u;
+static bool     g_bg3_menu_opened_via_y = false;
+static bool     g_bg3_cancel_to_idle    = false;
+static bool     g_bg3_force_open_menu   = false;
+static bool     g_bg3_restore_cursor    = false;
+static float    g_bg3_restore_cx        = 0.0f;
+static float    g_bg3_restore_cz        = 0.0f;
+
 /* Continuous Battle Prep Formation state (free placement anywhere inside Deployment Zone!) */
 static uint32_t g_prep_pick_unit = 0u;
 static bool     g_prep_drop_valid = false;
+
+/* Free-Placement Separate Circle state (drop partner anywhere inside continuous ring!) */
+#define FE5E_SEPARATE_MAX_R  FE5E_REACH_MELEE_STD /* 1.50u (2.25m) continuous drop ring */
+#define FE5E_SEPARATE_MIN_R  FE5E_UNIT_MIN_SEP    /* 0.72u center-to-center clearance from lead */
+
+typedef struct Fe5eSeparateState {
+    bool     active;
+    uint32_t proc_ptr;
+    uint32_t lead_unit;
+    uint32_t partner_unit;
+    float    lead_wx;
+    float    lead_wz;
+    float    drop_wx;
+    float    drop_wz;
+    int8_t   drop_tx;
+    int8_t   drop_tz;
+    bool     valid;
+    int64_t  last_ms;
+    uint32_t last_frame;
+} Fe5eSeparateState;
+
+typedef struct Fe5eSeparatePending {
+    bool     active;
+    uint32_t partner_unit;
+    uint32_t proc_ptr;
+    float    start_wx;
+    float    start_wz;
+    float    wx;
+    float    wz;
+    int8_t   tx;
+    int8_t   tz;
+    float    t;
+    bool     glide_done;
+} Fe5eSeparatePending;
+
+static Fe5eSeparateState   g_sep;
+static Fe5eSeparatePending g_sep_pending;
 static struct {
     uint32_t     deploy_ptr;
     int          n_zone;
@@ -213,24 +265,35 @@ static bool                 g_ghost_logged_once = false;
 #define FE5E_CURSOR_HOVER_RADIUS 0.52f
 
 static int64_t  g_last_cursor_ms       = 0;
-static uint32_t g_idle_active_frame    = 0u;
-static uint32_t g_idle_hovered_unit    = 0u;
-static int      g_idle_last_terrain_tx = -1;
-static int      g_idle_last_terrain_tz = -1;
+static uint32_t g_idle_active_frame      = 0u;
+static uint32_t g_idle_hovered_unit      = 0u;
+static bool     g_idle_force_card_refresh = false;
+static uint32_t g_last_grid_repair_frame = 0u;
+static uint32_t g_last_l_cycle_unit      = 0u;
+static uint32_t g_last_l_cycle_frame     = 0u;
+static int      g_idle_last_terrain_tx   = -1;
+static int      g_idle_last_terrain_tz   = -1;
 static bool     g_saved_grid_opacity_valid = false;
 static uint8_t  g_saved_grid_opacity   = 0x80u;
 static uint32_t g_snap_warn_unit       = 0u;
 static uint32_t g_snap_warn_frame      = 0u;
 static uint32_t g_calcpos_log_unit     = 0u;
 
-typedef struct Fe5eSelectRestore {
+/* Scoped cursor + MapInfo+0x52 single-cell swap guard (yield-safe in static storage!).
+ * Guarantees Awakening's vanilla f_002EB280(MapInfo+0x52, floor(cursor)) lookup returns
+ * the exact continuous-hovered unit (or NULL on empty ground) even in dense crowds or
+ * if any external event ever caused a logical tile collision! */
+typedef struct FmCursorGridSwap {
     bool     active;
     uint32_t cursor_ptr;
     float    orig_tx;
     float    orig_tz;
-} Fe5eSelectRestore;
+    uint32_t grid_addr;
+    uint8_t  orig_slot_id;
+} FmCursorGridSwap;
 
-static Fe5eSelectRestore g_select_restore;
+static FmCursorGridSwap g_select_restore;
+static FmCursorGridSwap g_danger_restore;
 
 typedef struct Fe5eJumpPost {
     bool     active;
@@ -247,6 +310,7 @@ typedef struct Fe5eMapRenderRestore {
     bool     global_danger_on;
     bool     marked_danger_on;
     uint32_t hovered_unit;
+    FmCursorGridSwap quick_info_swap;
 
     uint32_t addr_danger_global;
     uint32_t orig_danger_global;
@@ -489,7 +553,9 @@ static uint32_t fm_find_unit_at_cursor(Context *ctx, float cx, float cz, float m
         while (u >= 0x00100000u && guard++ < 128) {
             uint32_t fl = rd32(ctx, u + 0x94u);
             uint8_t  hp = rd8(ctx, u + 0x8Fu);
-            if (hp > 0u && (fl & (0xC0u | 0x20u | 0x04u)) == 0u) {
+            /* Match f_002F712C (MapGrid::Rebuild)'s exact 0x22004 exclusion mask so
+             * standby/escaped/removed/hidden units never trigger an infinite per-frame rebuild! */
+            if (hp > 0u && (fl & (0xC0u | 0x20u | 0x04u | 0x22000u)) == 0u) {
                 int8_t tx = (int8_t)rd8(ctx, u + 0x90u);
                 int8_t tz = (int8_t)rd8(ctx, u + 0x91u);
                 if (tx >= 0 && tx < 32 && tz >= 0 && tz < 32) {
@@ -547,6 +613,85 @@ static float sample_map_height(Context *ctx, float wx, float wz, bool use_ground
     return h0 + (h1 - h0) * fz;
 }
 
+static bool fm_tile_is_walkable_floor(
+    Context *ctx,
+    uint32_t mi,
+    uint32_t terrain_table,
+    uint32_t cost_base0,
+    uint32_t cost_tbl,
+    int tx,
+    int tz
+) {
+    if (tx < 0 || tx >= 32 || tz < 0 || tz >= 32) return false;
+    if (mi < 0x00100000u || terrain_table < 0x00100000u) return true;
+
+    uint8_t tid = rd8(ctx, mi + 0x854u + (uint32_t)(tx | (tz << 5)));
+    uint32_t row = terrain_table + (uint32_t)tid * 0x1Cu;
+    if (!fm_readable(ctx, row, 0x1Cu)) return false;
+
+    uint32_t flags = rd32(ctx, row + 0x10u);
+    if ((flags & 0x10u) != 0u) return false;
+
+    if (cost_tbl < 0x00100000u || cost_base0 == 0u) return true;
+    uint32_t cat_ptr = rd32(ctx, row + 0x08u);
+    if (cat_ptr < cost_base0) return false;
+
+    uint32_t cat_idx = (cat_ptr - cost_base0) >> 2;
+    uint32_t entry_addr = cost_tbl + 4u + cat_idx; /* Infantry (move_type == 0) */
+    if (!fm_readable(ctx, entry_addr, 1u)) return false;
+    return ((int8_t)rd8(ctx, entry_addr)) >= 0;
+}
+
+/*
+ * Ground height sampler for 3D tactical overlays (Danger Zones, Deployment Zones, Rings).
+ * On walkable floor tiles returns Awakening's exact bilinear ground height; on impassable
+ * walls/cliffs/voids (where Awakening's heightmap jumps +1.5..+2.0 onto masonry roofs),
+ * snaps cleanly to the nearest walkable neighbor's floor height so overlays never climb walls!
+ */
+static float sample_overlay_ground_height(Context *ctx, float wx, float wz) {
+    uint32_t mi = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+    if (mi < 0x00100000u) return 0.0f;
+
+    int tx = (int)floorf(wx);
+    int tz = (int)floorf(wz);
+    if (tx < 0) tx = 0;
+    if (tx > 31) tx = 31;
+    if (tz < 0) tz = 0;
+    if (tz > 31) tz = 31;
+
+    uint32_t terrain_table = rd32(ctx, FE_TERRAIN_DATA_PTR_ADDR);
+    uint32_t cost_base0    = rd32(ctx, FE_TERRAIN_COST_BASE0);
+    uint32_t cost_tbl      = rd32(ctx, FE_TERRAIN_COST_BASE0 + 4u);
+
+    if (fm_tile_is_walkable_floor(ctx, mi, terrain_table, cost_base0, cost_tbl, tx, tz)) {
+        return sample_map_height(ctx, wx, wz, true);
+    }
+
+    float best_d2 = 1e9f;
+    float best_h  = 0.0f;
+    bool  found   = false;
+    for (int dz = -2; dz <= 2; ++dz) {
+        for (int dx = -2; dx <= 2; ++dx) {
+            if (dx == 0 && dz == 0) continue;
+            int ntx = tx + dx;
+            int ntz = tz + dz;
+            if (!fm_tile_is_walkable_floor(ctx, mi, terrain_table, cost_base0, cost_tbl, ntx, ntz)) {
+                continue;
+            }
+            float cx = (float)ntx + 0.5f;
+            float cz = (float)ntz + 0.5f;
+            float d2 = (cx - wx) * (cx - wx) + (cz - wz) * (cz - wz);
+            if (d2 < best_d2) {
+                best_d2 = d2;
+                best_h  = sample_map_height(ctx, cx, cz, true);
+                found   = true;
+            }
+        }
+    }
+    if (found) return best_h;
+    return sample_map_height(ctx, wx, wz, true);
+}
+
 typedef struct FmTerrainQueryCtx {
     Context *ctx;
     uint32_t mi;
@@ -556,6 +701,81 @@ typedef struct FmTerrainQueryCtx {
     uint32_t cost_stride;
     uint8_t  move_type;
 } FmTerrainQueryCtx;
+
+static bool fm_tile_occupied_by_other(Context *ctx, uint32_t mi, uint32_t self_u, int tx, int tz);
+static bool fm_pick_free_logical_tile(
+    Context *ctx,
+    uint32_t mi,
+    uint32_t unit_ptr,
+    const FmTerrainQueryCtx *tq,
+    float wx,
+    float wz,
+    int8_t *out_tx,
+    int8_t *out_tz
+);
+
+static void fm_cursor_grid_swap_begin(
+    Context *ctx,
+    FmCursorGridSwap *swap,
+    uint32_t mi,
+    uint32_t cursor,
+    uint32_t target_u
+) {
+    memset(swap, 0, sizeof(*swap));
+    if (mi < 0x00100000u || cursor < 0x00100000u || !fm_writable(ctx, cursor + 0x14u, 8u)) {
+        return;
+    }
+
+    swap->active     = true;
+    swap->cursor_ptr = cursor;
+    swap->orig_tx    = rdf32(ctx, cursor + 0x14u);
+    swap->orig_tz    = rdf32(ctx, cursor + 0x18u);
+
+    if (target_u >= 0x00100000u) {
+        int8_t utx = (int8_t)rd8(ctx, target_u + 0x90u);
+        int8_t utz = (int8_t)rd8(ctx, target_u + 0x91u);
+        uint8_t slot = rd8(ctx, target_u + 0x8Cu);
+        if (utx >= 0 && utx < 32 && utz >= 0 && utz < 32) {
+            wrf32(ctx, cursor + 0x14u, (float)utx + 0.5f);
+            wrf32(ctx, cursor + 0x18u, (float)utz + 0.5f);
+            uint32_t addr = mi + 0x52u + ((uint32_t)(int)utx | ((uint32_t)(int)utz << 5));
+            if (slot != 0u && fm_writable(ctx, addr, 1u)) {
+                uint8_t cur_slot = rd8(ctx, addr);
+                if (cur_slot != slot) {
+                    swap->grid_addr    = addr;
+                    swap->orig_slot_id = cur_slot;
+                    wr8(ctx, addr, slot);
+                }
+            }
+        }
+    } else {
+        int itx = (int)floorf(swap->orig_tx);
+        int itz = (int)floorf(swap->orig_tz);
+        if (itx >= 0 && itx < 32 && itz >= 0 && itz < 32) {
+            uint32_t addr = mi + 0x52u + ((uint32_t)itx | ((uint32_t)itz << 5));
+            if (fm_writable(ctx, addr, 1u)) {
+                uint8_t cur_slot = rd8(ctx, addr);
+                if (cur_slot != 0u) {
+                    swap->grid_addr    = addr;
+                    swap->orig_slot_id = cur_slot;
+                    wr8(ctx, addr, 0u);
+                }
+            }
+        }
+    }
+}
+
+static void fm_cursor_grid_swap_end(Context *ctx, FmCursorGridSwap *swap) {
+    if (!swap || !swap->active) return;
+    if (swap->cursor_ptr >= 0x00100000u && fm_writable(ctx, swap->cursor_ptr + 0x14u, 8u)) {
+        wrf32(ctx, swap->cursor_ptr + 0x14u, swap->orig_tx);
+        wrf32(ctx, swap->cursor_ptr + 0x18u, swap->orig_tz);
+    }
+    if (swap->grid_addr >= 0x00100000u && fm_writable(ctx, swap->grid_addr, 1u)) {
+        wr8(ctx, swap->grid_addr, swap->orig_slot_id);
+    }
+    memset(swap, 0, sizeof(*swap));
+}
 
 static float fm_query_terrain_cost(void *user_ctx, int tx, int tz) {
     const FmTerrainQueryCtx *q = (const FmTerrainQueryCtx *)user_ctx;
@@ -626,7 +846,8 @@ static int collect_live_obstacles(
                     out[n].unit_ptr   = u;
                     out[n].wx         = wx;
                     out[n].wz         = wz;
-                    out[n].is_hostile = hostile;
+                    /* Downed units never act as hostile body-blocking walls */
+                    out[n].is_hostile = fe5e_downed_is_downed(u) ? false : hostile;
                     n++;
                 }
             }
@@ -683,6 +904,29 @@ static float clampf_fm(float v, float lo, float hi) {
     return v;
 }
 
+static float ray_clip_box_t(
+    float cx, float cz,
+    float dx, float dz,
+    float min_x, float min_z, float max_x, float max_z
+) {
+    float tmax = 1e6f;
+    if (dx > 1e-5f) {
+        float t = (max_x - cx) / dx;
+        if (t < tmax) tmax = t;
+    } else if (dx < -1e-5f) {
+        float t = (min_x - cx) / dx;
+        if (t < tmax) tmax = t;
+    }
+    if (dz > 1e-5f) {
+        float t = (max_z - cz) / dz;
+        if (t < tmax) tmax = t;
+    } else if (dz < -1e-5f) {
+        float t = (min_z - cz) / dz;
+        if (t < tmax) tmax = t;
+    }
+    return (tmax < 0.0f) ? 0.0f : tmax;
+}
+
 static void draw_3d_ground_ring(
     Context *ctx,
     float cx,
@@ -700,7 +944,12 @@ static void draw_3d_ground_ring(
 
     float ccx = clampf_fm(cx, min_x, max_x);
     float ccz = clampf_fm(cz, min_z, max_z);
-    float cy_center = sample_map_height(ctx, ccx, ccz, true) + y_bias;
+    /* Keep the entire ring coplanar at the center unit's floor elevation + exact ray-box clipping.
+     * Sampling per-vertex wall/pillar height (+2.0u on indoor maps like Ch. 6 / Premonition)
+     * tilts fan triangles into 3D sails that fold over each other into bright beams radiating
+     * out from the unit and jagged border spikes climbing walls! With SetDepthTest(0 = OFF),
+     * a coplanar ray-clipped ring is mathematically guaranteed zero fold-over at all 360° angles. */
+    float cy = sample_overlay_ground_height(ctx, ccx, ccz) + y_bias;
 
     for (int s = 0; s < segs; ++s) {
         float a0 = TWO_PI * ((float)s / (float)segs);
@@ -708,42 +957,90 @@ static void draw_3d_ground_ring(
         float c0 = cosf(a0), s0 = sinf(a0);
         float c1 = cosf(a1), s1 = sinf(a1);
 
-        float ix0 = clampf_fm(cx + c0 * r_in,  min_x, max_x);
-        float iz0 = clampf_fm(cz + s0 * r_in,  min_z, max_z);
-        float ix1 = clampf_fm(cx + c1 * r_in,  min_x, max_x);
-        float iz1 = clampf_fm(cz + s1 * r_in,  min_z, max_z);
-        float ox0 = clampf_fm(cx + c0 * r_out, min_x, max_x);
-        float oz0 = clampf_fm(cz + s0 * r_out, min_z, max_z);
-        float ox1 = clampf_fm(cx + c1 * r_out, min_x, max_x);
-        float oz1 = clampf_fm(cz + s1 * r_out, min_z, max_z);
+        float tmax0 = ray_clip_box_t(ccx, ccz, c0, s0, min_x, min_z, max_x, max_z);
+        float tmax1 = ray_clip_box_t(ccx, ccz, c1, s1, min_x, min_z, max_x, max_z);
+        bool  in0   = (tmax0 > r_in + 0.001f);
+        bool  in1   = (tmax1 > r_in + 0.001f);
 
-        float iy0 = clampf_fm(sample_map_height(ctx, ix0, iz0, true) + y_bias, cy_center - 2.0f, cy_center + 2.0f);
-        float iy1 = clampf_fm(sample_map_height(ctx, ix1, iz1, true) + y_bias, cy_center - 2.0f, cy_center + 2.0f);
-        float oy0 = clampf_fm(sample_map_height(ctx, ox0, oz0, true) + y_bias, cy_center - 2.0f, cy_center + 2.0f);
-        float oy1 = clampf_fm(sample_map_height(ctx, ox1, oz1, true) + y_bias, cy_center - 2.0f, cy_center + 2.0f);
+        if (in0 != in1) {
+            /* Exact circle-vs-map-edge intersection angle via bisection so the rim terminates
+             * crisply right at the map border (zero tapered diagonal needle along the edge!). */
+            float lo = a0, hi = a1;
+            for (int it = 0; it < 8; ++it) {
+                float mid = 0.5f * (lo + hi);
+                float tmid = ray_clip_box_t(ccx, ccz, cosf(mid), sinf(mid), min_x, min_z, max_x, max_z);
+                bool in_mid = (tmid > r_in + 0.001f);
+                if (in_mid == in0) lo = mid;
+                else               hi = mid;
+            }
+            float ah = 0.5f * (lo + hi);
+            float ch = cosf(ah), sh = sinf(ah);
+            float tmaxh = ray_clip_box_t(ccx, ccz, ch, sh, min_x, min_z, max_x, max_z);
+            float tinh  = (r_in  < tmaxh) ? r_in  : tmaxh;
+            float touth = (r_out < tmaxh) ? r_out : tmaxh;
+
+            float tin0 = (r_in < tmax0) ? r_in : tmax0;
+            float tin1 = (r_in < tmax1) ? r_in : tmax1;
+            float ix0 = ccx + c0 * tin0, iz0 = ccz + s0 * tin0;
+            float ixh = ccx + ch * tinh, izh = ccz + sh * tinh;
+            float ix1 = ccx + c1 * tin1, iz1 = ccz + s1 * tin1;
+
+            if ((fill_rgba >> 24) > 0u) {
+                emit_3d_quad_fm(ctx, ccx, cy, ccz, ccx, cy, ccz, ix0, cy, iz0, ixh, cy, izh,
+                                fill_rgba, fill_rgba, fill_rgba, fill_rgba);
+                emit_3d_quad_fm(ctx, ccx, cy, ccz, ccx, cy, ccz, ixh, cy, izh, ix1, cy, iz1,
+                                fill_rgba, fill_rgba, fill_rgba, fill_rgba);
+            }
+            if ((ring_rgba >> 24) > 0u) {
+                float oxh = ccx + ch * touth, ozh = ccz + sh * touth;
+                if (in0) {
+                    float tout0 = (r_out < tmax0) ? r_out : tmax0;
+                    float ox0 = ccx + c0 * tout0, oz0 = ccz + s0 * tout0;
+                    emit_3d_quad_fm(ctx, ix0, cy + 0.008f, iz0, ixh, cy + 0.008f, izh,
+                                    ox0, cy + 0.008f, oz0, oxh, cy + 0.008f, ozh,
+                                    ring_rgba, ring_rgba, ring_rgba, ring_rgba);
+                } else {
+                    float tout1 = (r_out < tmax1) ? r_out : tmax1;
+                    float ox1 = ccx + c1 * tout1, oz1 = ccz + s1 * tout1;
+                    emit_3d_quad_fm(ctx, ixh, cy + 0.008f, izh, ix1, cy + 0.008f, iz1,
+                                    oxh, cy + 0.008f, ozh, ox1, cy + 0.008f, oz1,
+                                    ring_rgba, ring_rgba, ring_rgba, ring_rgba);
+                }
+            }
+            continue;
+        }
+
+        float tin0  = (r_in  < tmax0) ? r_in  : tmax0;
+        float tin1  = (r_in  < tmax1) ? r_in  : tmax1;
+        float tout0 = (r_out < tmax0) ? r_out : tmax0;
+        float tout1 = (r_out < tmax1) ? r_out : tmax1;
+
+        float ix0 = ccx + c0 * tin0;
+        float iz0 = ccz + s0 * tin0;
+        float ix1 = ccx + c1 * tin1;
+        float iz1 = ccz + s1 * tin1;
+        float ox0 = ccx + c0 * tout0;
+        float oz0 = ccz + s0 * tout0;
+        float ox1 = ccx + c1 * tout1;
+        float oz1 = ccz + s1 * tout1;
 
         if ((fill_rgba >> 24) > 0u) {
             emit_3d_quad_fm(
                 ctx,
-                ccx, cy_center, ccz,
-                ccx, cy_center, ccz,
-                ix0, iy0,       iz0,
-                ix1, iy1,       iz1,
+                ccx, cy, ccz,
+                ccx, cy, ccz,
+                ix0, cy, iz0,
+                ix1, cy, iz1,
                 fill_rgba, fill_rgba, fill_rgba, fill_rgba
             );
         }
-        /* Skip ring border segments pinned completely flat onto the map boundary */
-        bool on_edge = ((ox0 <= min_x + 0.001f && ox1 <= min_x + 0.001f) ||
-                        (ox0 >= max_x - 0.001f && ox1 >= max_x - 0.001f) ||
-                        (oz0 <= min_z + 0.001f && oz1 <= min_z + 0.001f) ||
-                        (oz0 >= max_z - 0.001f && oz1 >= max_z - 0.001f));
-        if (!on_edge && (ring_rgba >> 24) > 0u) {
+        if (in0 && in1 && (ring_rgba >> 24) > 0u) {
             emit_3d_quad_fm(
                 ctx,
-                ix0, iy0 + 0.008f, iz0,
-                ix1, iy1 + 0.008f, iz1,
-                ox0, oy0 + 0.008f, oz0,
-                ox1, oy1 + 0.008f, oz1,
+                ix0, cy + 0.008f, iz0,
+                ix1, cy + 0.008f, iz1,
+                ox0, cy + 0.008f, oz0,
+                ox1, cy + 0.008f, oz1,
                 ring_rgba, ring_rgba, ring_rgba, ring_rgba
             );
         }
@@ -1075,7 +1372,9 @@ void fe5e_free_move_on_actor_drawn(
     bool draw_ghost_sprite = (g_ghost.active && drawn_u == g_ghost.unit_ptr);
     bool draw_prep_sprite  = (!draw_ghost_sprite && g_prep_pick_unit != 0u &&
                               drawn_u == g_prep_pick_unit && fm_is_in_battle_prep(ctx));
-    if ((!draw_ghost_sprite && !draw_prep_sprite) || !orig_draw_fn) return;
+    bool draw_sep_sprite   = (!draw_ghost_sprite && !draw_prep_sprite &&
+                              g_sep.active && drawn_u == g_sep.partner_unit);
+    if ((!draw_ghost_sprite && !draw_prep_sprite && !draw_sep_sprite) || !orig_draw_fn) return;
     if (!ensure_scratch_buf(ctx)) return;
 
     uint32_t shadow_actor = g_scratch_buf + 0x100u; /* 0x40 bytes inside 512-byte scratch */
@@ -1095,6 +1394,16 @@ void fe5e_free_move_on_actor_drawn(
         face_deg  = fe5e_camera_get_unit_facing_deg(drawn_u);
         is_moving = true;
         blocked   = !g_prep_drop_valid;
+    } else if (draw_sep_sprite) {
+        sx_w      = g_sep.drop_wx;
+        sz_w      = g_sep.drop_wz;
+        float fdx = g_sep.drop_wx - g_sep.lead_wx;
+        float fdz = g_sep.drop_wz - g_sep.lead_wz;
+        face_deg  = (fdx * fdx + fdz * fdz > 1e-4f)
+                  ? (atan2f(fdx, -fdz) * (180.0f / 3.14159265f))
+                  : fe5e_camera_get_unit_facing_deg(drawn_u);
+        is_moving = true;
+        blocked   = !g_sep.valid;
     }
 
     /* Copy live MapActor fields cleanly so every internal pointer & flag matches */
@@ -1152,6 +1461,8 @@ void fe5e_free_move_on_map_start(void) {
     fm_danger_caches_invalidate();
     g_prep_pick_unit  = 0u;
     g_prep_drop_valid = false;
+    memset(&g_sep, 0, sizeof(g_sep));
+    memset(&g_sep_pending, 0, sizeof(g_sep_pending));
     g_prep_zone_snap.deploy_ptr = 0u;
     g_prep_zone_snap.n_zone     = 0;
     g_sortie_hook.active        = false;
@@ -1164,15 +1475,57 @@ void fe5e_free_move_on_map_start(void) {
     memset(&g_render_restore, 0, sizeof(g_render_restore));
     g_ghost_logged_once    = false;
     g_last_cursor_ms       = 0;
-    g_idle_active_frame    = 0u;
-    g_idle_hovered_unit    = 0u;
-    g_idle_last_terrain_tx = -1;
-    g_idle_last_terrain_tz = -1;
+    g_idle_active_frame       = 0u;
+    g_idle_hovered_unit       = 0u;
+    g_idle_force_card_refresh = false;
+    g_last_grid_repair_frame  = 0u;
+    g_last_l_cycle_unit       = 0u;
+    g_last_l_cycle_frame      = 0u;
+    g_idle_last_terrain_tx    = -1;
+    g_idle_last_terrain_tz    = -1;
     g_snap_warn_unit       = 0u;
     g_snap_warn_frame      = 0u;
     g_calcpos_log_unit     = 0u;
     memset(&g_select_restore, 0, sizeof(g_select_restore));
+    memset(&g_danger_restore, 0, sizeof(g_danger_restore));
     memset(&g_jump_post, 0, sizeof(g_jump_post));
+    g_bg3_y_menu_unit       = 0u;
+    g_bg3_menu_opened_via_y = false;
+    g_bg3_cancel_to_idle    = false;
+    g_bg3_force_open_menu   = false;
+    g_bg3_restore_cursor    = false;
+}
+
+void fe5e_free_move_request_y_menu(uint32_t unit_ptr) {
+    g_bg3_y_menu_unit       = unit_ptr;
+    g_bg3_menu_opened_via_y = (unit_ptr >= 0x00100000u);
+    g_bg3_cancel_to_idle    = false;
+    g_bg3_force_open_menu   = false;
+}
+
+void fe5e_free_move_on_cmd_menu_cancel(void) {
+    if (g_bg3_menu_opened_via_y) {
+        g_bg3_cancel_to_idle    = true;
+        g_bg3_menu_opened_via_y = false;
+    }
+}
+
+void fe5e_free_move_clear_y_menu_state(void) {
+    g_bg3_y_menu_unit       = 0u;
+    g_bg3_menu_opened_via_y = false;
+    g_bg3_cancel_to_idle    = false;
+    g_bg3_force_open_menu   = false;
+}
+
+uint32_t fe5e_free_move_find_unit_at_cursor_now(Context *ctx) {
+    const Fe5eDebugConfig *cfg = fe5e_debug_get();
+    if (!cfg || !cfg->enable_free_movement) return 0u;
+    uint32_t mi = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+    uint32_t cursor = (mi >= 0x00100000u) ? rd32(ctx, mi + 0x18u) : 0u;
+    if (cursor < 0x00100000u) return 0u;
+    float cx = rdf32(ctx, cursor + 0x04u);
+    float cz = rdf32(ctx, cursor + 0x08u);
+    return fm_find_unit_at_cursor(ctx, cx, cz, FE5E_CURSOR_HOVER_RADIUS);
 }
 
 void fe5e_free_move_init(void) {
@@ -1190,19 +1543,41 @@ uint32_t fe5e_free_move_get_hovered_unit(void) {
     return (cfg && cfg->enable_free_movement && !g_ghost.active) ? g_idle_hovered_unit : 0u;
 }
 
+static int fm_copy_trail_pts_resampled(
+    const Fe5eTrailPoint *src,
+    int src_n,
+    Fe5eVec2 *out_pts,
+    int max_pts
+) {
+    if (!src || src_n <= 0 || !out_pts || max_pts <= 0) return 0;
+    if (src_n <= max_pts) {
+        for (int i = 0; i < src_n; ++i) {
+            out_pts[i].x = src[i].x;
+            out_pts[i].z = src[i].z;
+        }
+        return src_n;
+    }
+    if (max_pts == 1) {
+        out_pts[0].x = src[src_n - 1].x;
+        out_pts[0].z = src[src_n - 1].z;
+        return 1;
+    }
+    /* Uniform endpoint-preserving decimation so long trails NEVER lose their tail! */
+    for (int i = 0; i < max_pts; ++i) {
+        int idx = (int)(((int64_t)i * (int64_t)(src_n - 1)) / (int64_t)(max_pts - 1));
+        out_pts[i].x = src[idx].x;
+        out_pts[i].z = src[idx].z;
+    }
+    return max_pts;
+}
+
 /* Feeds the live smooth curved ghost trail straight into fe5e_reaction_hooks.c! */
 int fe5e_free_move_get_preview_trail(uint32_t *out_unit, Fe5eVec2 *out_pts, int max_pts) {
     const Fe5eDebugConfig *cfg = fe5e_debug_get();
     if (!cfg || !cfg->enable_free_movement || !g_ghost.active) return 0;
     if (out_unit) *out_unit = g_ghost.unit_ptr;
     if (!out_pts || max_pts <= 0) return g_ghost.num_pts;
-    int n = g_ghost.num_pts;
-    if (n > max_pts) n = max_pts;
-    for (int i = 0; i < n; ++i) {
-        out_pts[i].x = g_ghost.pts[i].x;
-        out_pts[i].z = g_ghost.pts[i].z;
-    }
-    return n;
+    return fm_copy_trail_pts_resampled(g_ghost.pts, g_ghost.num_pts, out_pts, max_pts);
 }
 
 bool fe5e_free_move_get_ghost_hud(
@@ -1332,54 +1707,18 @@ int fe5e_free_move_prepare_confirm(Context *ctx, uint32_t unit_ptr) {
      * If standing still (arc_len <= 0.05u), KEEP (start_tx, start_tz) so standing in place
      * NEVER shifts the logical tile or synthesizes a fake 1-tile MapMove step! */
     if (arc_len > 0.05f) {
-        int pref_tx = (int)floorf(g_ghost.ghost_x);
-        int pref_tz = (int)floorf(g_ghost.ghost_z);
-        int min_x = (int)rd8(ctx, mi + 0x4Eu);
-        int min_z = (int)rd8(ctx, mi + 0x4Fu);
-        int max_x = (int)rd8(ctx, mi + 0x50u) - 1;
-        int max_z = (int)rd8(ctx, mi + 0x51u) - 1;
-        if (pref_tx < min_x) pref_tx = min_x;
-        if (pref_tx > max_x) pref_tx = max_x;
-        if (pref_tz < min_z) pref_tz = min_z;
-        if (pref_tz > max_z) pref_tz = max_z;
-
         FmTerrainQueryCtx tq;
         init_terrain_query_ctx(ctx, unit_ptr, &tq);
 
-        dest_tx = pref_tx;
-        dest_tz = pref_tz;
-        uint32_t occ  = fm_call_guest(ctx, 0x002EB280u, f_002EB280, mi + 0x52u,  (uint32_t)dest_tx, (uint32_t)dest_tz, 0u);
-        uint32_t occ2 = fm_call_guest(ctx, 0x002EB280u, f_002EB280, mi + 0x452u, (uint32_t)dest_tx, (uint32_t)dest_tz, 0u);
-        if ((occ >= 0x00100000u && occ != unit_ptr) || (occ2 >= 0x00100000u && occ2 != unit_ptr)) {
-            float best_d2 = 1e9f;
-            int best_x = -1, best_z = -1;
-            for (int dz = -1; dz <= 1; ++dz) {
-                for (int dx = -1; dx <= 1; ++dx) {
-                    int cx = pref_tx + dx;
-                    int cz = pref_tz + dz;
-                    if (cx < min_x || cx > max_x || cz < min_z || cz > max_z) continue;
-                    if (fm_query_terrain_cost(&tq, cx, cz) < 0.0f) continue;
-                    uint32_t o2a = fm_call_guest(ctx, 0x002EB280u, f_002EB280, mi + 0x52u,  (uint32_t)cx, (uint32_t)cz, 0u);
-                    uint32_t o2b = fm_call_guest(ctx, 0x002EB280u, f_002EB280, mi + 0x452u, (uint32_t)cx, (uint32_t)cz, 0u);
-                    if ((o2a >= 0x00100000u && o2a != unit_ptr) || (o2b >= 0x00100000u && o2b != unit_ptr)) continue;
-                    float ddx = ((float)cx + 0.5f) - g_ghost.ghost_x;
-                    float ddz = ((float)cz + 0.5f) - g_ghost.ghost_z;
-                    float d2 = ddx * ddx + ddz * ddz;
-                    if (d2 < best_d2) {
-                        best_d2 = d2;
-                        best_x = cx;
-                        best_z = cz;
-                    }
-                }
-            }
-            if (best_x < 0) {
-                /* No free occupancy slot nearby -> cannot stop here */
-                g_ghost.overlap_blocked = true;
-                return 1;
-            }
-            dest_tx = best_x;
-            dest_tz = best_z;
+        int8_t chosen_tx = start_tx, chosen_tz = start_tz;
+        if (!fm_pick_free_logical_tile(ctx, mi, unit_ptr, &tq, g_ghost.ghost_x, g_ghost.ghost_z,
+                                       &chosen_tx, &chosen_tz)) {
+            /* No free occupancy slot nearby -> cannot stop here */
+            g_ghost.overlap_blocked = true;
+            return 1;
         }
+        dest_tx = (int)chosen_tx;
+        dest_tz = (int)chosen_tz;
     }
 
     /* Populate MapMove (*(MapInfo + 0x04)) with a valid short cardinal step list from
@@ -1412,6 +1751,17 @@ int fe5e_free_move_prepare_confirm(Context *ctx, uint32_t unit_ptr) {
         wr8(ctx, map_move + 0x85u, (uint8_t)dest_tx);
         wr8(ctx, map_move + 0x86u, (uint8_t)dest_tz);
         wr8(ctx, map_move + 0x88u, 0u);
+
+        /* Mirror step list + start coords into MapMind so Label 0x1C (BG3 direct commit-on-move)
+         * drives MapSeqMind::MoveActor (f_001608E0 -> ProcMoveCommon) cleanly without Label 0x0B! */
+        uint32_t mind = rd32(ctx, mi + 0x0Cu);
+        if (mind >= 0x00100000u && fm_writable(ctx, mind, 0x54u)) {
+            wr8(ctx, mind + 0x02u, (uint8_t)start_tx);
+            wr8(ctx, mind + 0x03u, (uint8_t)start_tz);
+            for (int k = 0; k <= idx && k < 62; ++k) {
+                wr8(ctx, mind + 0x12u + (uint32_t)k, rd8(ctx, map_move + (uint32_t)k));
+            }
+        }
     }
 
     /* Guarantee Awakening's legacy BFS map (*(mi+0x80C)) accepts diagonal Euclidean destinations! */
@@ -1509,13 +1859,7 @@ bool fe5e_free_move_on_mind_dispatch(
 
     if (out_spent_units) *out_spent_units = g_walk.spent_units;
     if (out_pts && out_npts && max_pts > 0) {
-        int n = g_walk.trail.num_pts;
-        if (n > max_pts) n = max_pts;
-        for (int i = 0; i < n; ++i) {
-            out_pts[i].x = g_walk.trail.pts[i].x;
-            out_pts[i].z = g_walk.trail.pts[i].z;
-        }
-        *out_npts = n;
+        *out_npts = fm_copy_trail_pts_resampled(g_walk.trail.pts, g_walk.trail.num_pts, out_pts, max_pts);
     }
 
     g_walk.armed = false;
@@ -1527,6 +1871,66 @@ bool fe5e_free_move_on_mind_dispatch(
  * Hook 1: f_00177850 — MapSeqHuman::TickMove
  * Replaces tile-snapping cursor movement with smooth analog Ghost Steering!
  * ============================================================================ */
+/* Prepare an instant 0m in-place confirmation for [Y] Unit Command Menu without activating g_ghost
+ * (eliminates the 1-frame translucent ghost / meter / ring flash when pressing Y!). */
+static void fm_prepare_inplace_menu_confirm(Context *ctx, uint32_t mi, uint32_t u) {
+    int8_t utx = (int8_t)rd8(ctx, u + 0x90u);
+    int8_t utz = (int8_t)rd8(ctx, u + 0x91u);
+    float swx = (float)utx + 0.5f, swz = (float)utz + 0.5f;
+    fe5e_fpos_sync_or_get(&g_fpos, u, utx, utz, &swx, &swz);
+
+    /* Save exact continuous position so B-cancel restores the cursor with zero tile-snap! */
+    g_bg3_restore_cx = swx;
+    g_bg3_restore_cz = swz;
+
+    uint32_t map_move = rd32(ctx, mi + 0x04u);
+    if (map_move >= 0x00100000u && fm_writable(ctx, map_move, 0x8Cu)) {
+        wr8(ctx, map_move + 0x00u, 0x80u);
+        wr8(ctx, map_move + 0x81u, (uint8_t)utx);
+        wr8(ctx, map_move + 0x82u, (uint8_t)utz);
+        wr8(ctx, map_move + 0x83u, (uint8_t)utx);
+        wr8(ctx, map_move + 0x84u, (uint8_t)utz);
+        wr8(ctx, map_move + 0x85u, (uint8_t)utx);
+        wr8(ctx, map_move + 0x86u, (uint8_t)utz);
+        wr8(ctx, map_move + 0x88u, 0u);
+    }
+    uint32_t map_range = rd32(ctx, mi + 0x00u);
+    if (map_range >= 0x00100000u) {
+        uint32_t cost_grid = rd32(ctx, map_range + 0x80Cu);
+        if (cost_grid >= 0x00100000u && utx >= 0 && utx < 32 && utz >= 0 && utz < 32) {
+            uint32_t cell_addr = cost_grid + (uint32_t)((int)utx | ((int)utz << 5));
+            if ((int8_t)rd8(ctx, cell_addr) < 0) {
+                wr8(ctx, cell_addr, 0u);
+            }
+        }
+    }
+    uint32_t map_render = rd32(ctx, mi + 0x20u);
+    if (map_render >= 0x00100000u) {
+        uint32_t range_ov = rd32(ctx, map_render + 0x0Cu);
+        if (range_ov >= 0x00100000u) {
+            fm_call_guest(ctx, 0x002DC7B0u, f_002DC7B0, range_ov, 0u, 0u, 0u);
+        }
+    }
+    uint32_t cursor = rd32(ctx, mi + 0x18u);
+    if (cursor >= 0x00100000u) {
+        wrf32(ctx, cursor + 0x14u, (float)utx + 0.5f);
+        wrf32(ctx, cursor + 0x18u, (float)utz + 0.5f);
+    }
+
+    uint32_t pair_p = ((rd32(ctx, u + 0x94u) & 2u) != 0u) ? rd32(ctx, u + 0x70u) : 0u;
+    memset(&g_walk, 0, sizeof(g_walk));
+    g_walk.armed         = true;
+    g_walk.animating     = false;
+    g_walk.walk_finished = true;
+    g_walk.unit_ptr      = u;
+    g_walk.partner_ptr   = pair_p;
+    g_walk.total_arc     = 0.0f;
+    g_walk.spent_units   = 0.0f;
+    g_walk.dest_tx       = utx;
+    g_walk.dest_tz       = utz;
+    g_ghost.active       = false;
+}
+
 void f_00177850(Context *ctx) {
     if (ctx->r[15] == 0x00177850u) {
         const Fe5eDebugConfig *cfg = fe5e_debug_get();
@@ -1549,6 +1953,31 @@ void f_00177850(Context *ctx) {
                        : 0u;
 
             if (u >= 0x00100000u && get_unit_faction(ctx, u) == 0u) {
+                /* If player pressed B to close a [Y]-opened Unit Command Menu, drop straight back to Idle
+                 * with ZERO ghost activation and restore exact continuous cursor position! */
+                if (g_bg3_cancel_to_idle) {
+                    g_bg3_cancel_to_idle = false;
+                    g_ghost.active       = false;
+                    g_walk.armed         = false;
+                    g_walk.animating     = false;
+                    g_bg3_restore_cursor = true;
+                    ctx->r[0]  = human;
+                    ctx->r[15] = 0x002DBC98u;
+                    recomp_call(ctx);
+                    return;
+                }
+
+                /* [Y] shortcut from Idle -> open Unit Command Menu IMMEDIATELY on frame 0 with ZERO ghost flash! */
+                if (g_bg3_y_menu_unit == u) {
+                    g_bg3_y_menu_unit = 0u;
+                    fm_prepare_inplace_menu_confirm(ctx, mi, u);
+                    g_bg3_force_open_menu = true;
+                    ctx->r[0]  = human;
+                    ctx->r[15] = 0x00177ED4u;
+                    f_00177ED4(ctx);
+                    return;
+                }
+
                 int64_t now_ms = fm_now_ms();
 
                 /* Initialize or re-enter Ghost Move mode (including after B-cancel from Command Menu!) */
@@ -1669,13 +2098,28 @@ void f_00177850(Context *ctx) {
                     fm_call_guest(ctx, 0x002DD294u, NULL, human, (uint32_t)gtx, (uint32_t)gtz, 0u);
                 }
 
-                /* Handle A (Confirm), B (Cancel), and auxiliary map buttons via native yield-safe
-                 * tail-calls directly on ctx so RomFS portrait/menu/voice SVCs never get swallowed! */
+                /* Handle A (Confirm Move), Y (Open Unit Command Menu), B (Cancel), and X (Danger Zone)
+                 * via native yield-safe tail-calls so RomFS portrait/menu/voice SVCs never get swallowed! */
                 g_ghost_age_frames++;
-                if (g_ghost_age_frames > 1 && (just_pressed & 1u) != 0u) {
+                bool bg3_mode = (cfg->enable_5e_actions != 0 && cfg->bg3_direct_move != 0);
+                if (bg3_mode && g_ghost_age_frames > 1 && (just_pressed & 0x800u) != 0u) {
+                    /* Pressing Y while in Move Mode opens the Unit Command Menu cleanly on the unit (0m)! */
+                    fm_prepare_inplace_menu_confirm(ctx, mi, u);
+                    g_bg3_menu_opened_via_y = true;
+                    g_bg3_force_open_menu   = true;
                     ctx->r[0]  = human;
                     ctx->r[15] = 0x00177ED4u;
                     f_00177ED4(ctx);
+                    return;
+                } else if (g_ghost_age_frames > 1 && (just_pressed & 1u) != 0u) {
+                    /* In BG3 direct-move mode, A strictly commits movement (> 0.05u); Y opens the command menu! */
+                    if (!bg3_mode || fe5e_ghost_total_arc_len(&g_ghost) > 0.05f) {
+                        ctx->r[0]  = human;
+                        ctx->r[15] = 0x00177ED4u;
+                        f_00177ED4(ctx);
+                        return;
+                    }
+                    ctx->r[15] = ctx->r[14];
                     return;
                 } else if ((just_pressed & 2u) != 0u) {
                     g_ghost.active = false;
@@ -1729,7 +2173,7 @@ static bool fm_unit_attack_range_euclid(Context *ctx, uint32_t u, float *out_min
         if (idata >= 0x00100000u &&
             fm_call_guest(ctx, 0x002E6CC8u, f_002E6CC8, u, idata, 0u, 0u) != 0u) {
             uint8_t wtype = rd8(ctx, idata + 0x18u);
-            if (wtype == 5u || wtype > 7u) continue; /* Exclude Staves & non-weapons */
+            if (wtype == 5u || wtype > 8u) continue; /* Exclude Staves (5) & consumables (9+); keep Monster Claws (8)! */
             int r_min = (int)rd8(ctx, idata + 0x23u);
             int r_max = (int)fm_call_guest(ctx, 0x002E6C94u, f_002E6C94, u, idata, 0u, 0u);
             if (r_min < 1) r_min = 1;
@@ -1863,7 +2307,7 @@ static void draw_in_range_target_indicators(
             if (idata >= 0x00100000u &&
                 fm_call_guest(ctx, 0x002E6CC8u, f_002E6CC8, actor_u, idata, 0u, 0u) != 0u) {
                 uint8_t wt = rd8(ctx, idata + 0x18u);
-                if (wt == 5u || wt > 7u) continue;
+                if (wt == 5u || wt > 8u) continue;
                 int rmin = (int)rd8(ctx, idata + 0x23u);
                 int rmax = (int)fm_call_guest(ctx, 0x002E6C94u, f_002E6C94, actor_u, idata, 0u, 0u);
                 if (rmin < 1) rmin = 1;
@@ -2492,9 +2936,7 @@ static bool fm_prep_find_logical_tile(
             int tz = (int)slots[i].tz;
             if (tx < min_x || tx > max_x || tz < min_z || tz > max_z) continue;
             if (fm_query_terrain_cost(&tq, tx, tz) < 0.0f) continue;
-            uint32_t o1 = fm_call_guest(ctx, 0x002EB280u, f_002EB280, mi + 0x52u, (uint32_t)tx, (uint32_t)tz, 0u);
-            uint32_t o2 = fm_call_guest(ctx, 0x002EB280u, f_002EB280, mi + 0x452u, (uint32_t)tx, (uint32_t)tz, 0u);
-            if ((o1 >= 0x00100000u && o1 != pick_u) || (o2 >= 0x00100000u && o2 != pick_u)) continue;
+            if (fm_tile_occupied_by_other(ctx, mi, pick_u, tx, tz)) continue;
             float ddx = ((float)tx + 0.5f) - cx;
             float ddz = ((float)tz + 0.5f) - cz;
             float d2  = ddx * ddx + ddz * ddz;
@@ -2517,9 +2959,7 @@ static bool fm_prep_find_logical_tile(
                 int tz = pref_tz + dz;
                 if (tx < min_x || tx > max_x || tz < min_z || tz > max_z) continue;
                 if (fm_query_terrain_cost(&tq, tx, tz) < 0.0f) continue;
-                uint32_t o1 = fm_call_guest(ctx, 0x002EB280u, f_002EB280, mi + 0x52u, (uint32_t)tx, (uint32_t)tz, 0u);
-                uint32_t o2 = fm_call_guest(ctx, 0x002EB280u, f_002EB280, mi + 0x452u, (uint32_t)tx, (uint32_t)tz, 0u);
-                if ((o1 >= 0x00100000u && o1 != pick_u) || (o2 >= 0x00100000u && o2 != pick_u)) continue;
+                if (fm_tile_occupied_by_other(ctx, mi, pick_u, tx, tz)) continue;
                 float ddx = ((float)tx + 0.5f) - cx;
                 float ddz = ((float)tz + 0.5f) - cz;
                 float d2  = ddx * ddx + ddz * ddz;
@@ -2585,7 +3025,7 @@ static void draw_prep_deployment_zone(
         for (int ix = 0; ix <= nx; ++ix) {
             float x = bx0 + (float)ix * dx_s;
             p_sdf[iz][ix] = fm_prep_zone_sdf(slots, n_slots, x, z);
-            p_hy [iz][ix] = sample_map_height(ctx, x, z, true);
+            p_hy [iz][ix] = sample_overlay_ground_height(ctx, x, z);
         }
     }
 
@@ -2679,8 +3119,8 @@ static void draw_prep_deployment_zone(
                 if (slen > 1e-4f) {
                     float nx_p = (-sdz / slen) * 0.034f;
                     float nz_p = ( sdx / slen) * 0.034f;
-                    float ya = sample_map_height(ctx, ax, az, true) + 0.044f;
-                    float yb = sample_map_height(ctx, bx, bz, true) + 0.044f;
+                    float ya = sample_overlay_ground_height(ctx, ax, az) + 0.044f;
+                    float yb = sample_overlay_ground_height(ctx, bx, bz) + 0.044f;
                     emit_3d_quad_fm(
                         ctx,
                         ax - nx_p, ya, az - nz_p,
@@ -3049,7 +3489,9 @@ void f_002DC7F4(Context *ctx) {
                 lx = rdf32(ctx, pad + 0x00u);
                 ly = rdf32(ctx, pad + 0x04u);
                 uint32_t held = rd32(ctx, pad + 0x08u);
-                fast_held = ((held & (0x02u | 0x800u)) != 0u); /* B or Fast-cursor held */
+                const Fe5eDebugConfig *cfg_cur = fe5e_debug_get();
+                bool bg3_y_menu = (cfg_cur && cfg_cur->bg3_direct_move != 0);
+                fast_held = ((held & (bg3_y_menu ? 0x02u : (0x02u | 0x800u))) != 0u); /* B fast-cursor (Y reserved for Unit Menu in BG3 mode) */
                 if (fabsf(lx) < 0.08f && fabsf(ly) < 0.08f && (held & 0xF0u) != 0u) {
                     if (held & 0x10u) lx += 1.0f; /* Right */
                     if (held & 0x20u) lx -= 1.0f; /* Left */
@@ -3108,10 +3550,154 @@ void f_002DC7F4(Context *ctx) {
     __orig_f_002DC7F4(ctx);
 }
 
+/* Self-healing logical tile & MapInfo+0x52 integrity check during Player Idle.
+ * Resolves any duplicate logical (tx, tz) collision (including pre-existing bookmark saves!)
+ * WITHOUT moving any unit's continuous visual (wx, wz) position, then rebuilds MapInfo+0x52/0x452. */
+static void fm_repair_occupancy_grid_if_needed(Context *ctx, uint32_t mi) {
+    if (mi < 0x00100000u) return;
+    if (g_ghost.active || g_walk.armed || g_walk.animating || g_sep.active || g_sep_pending.active) return;
+    if (fm_is_in_battle_prep(ctx)) return;
+
+    uint32_t ms = rd32(ctx, FE_MAP_STATUS_PTR_ADDR);
+    if (ms < 0x00100000u) return;
+    if (rd8(ctx, ms + 0x08u) != 0u) return;        /* Player phase idle only */
+    if ((rd32(ctx, ms + 0x04u) & 2u) != 0u) return; /* Never while MapMind is busy */
+
+    uint32_t cur_f = rd32(ctx, FE_FRAME_COUNTER_ADDR);
+    if (g_last_grid_repair_frame != 0u && (cur_f - g_last_grid_repair_frame) < 12u) return;
+    g_last_grid_repair_frame = cur_f;
+
+    uint32_t pool_base = rd32(ctx, FE_UNIT_POOL_PTR_ADDR);
+    if (pool_base < 0x00100000u) return;
+
+    uint32_t owner[32][32];
+    memset(owner, 0, sizeof(owner));
+    bool need_rebuild = false;
+
+    for (uint32_t fac = 0u; fac < 3u; ++fac) {
+        uint32_t u = rd32(ctx, pool_base + fac * 0x0Cu);
+        int guard = 0;
+        while (u >= 0x00100000u && guard++ < 128) {
+            uint32_t fl = rd32(ctx, u + 0x94u);
+            uint8_t  hp = rd8(ctx, u + 0x8Fu);
+            /* Match f_002F712C (MapGrid::Rebuild)'s exact 0x22004 exclusion mask so
+             * standby/escaped/removed/hidden units never trigger an infinite per-frame rebuild! */
+            if (hp > 0u && (fl & (0xC0u | 0x20u | 0x04u | 0x22000u)) == 0u) {
+                int8_t tx = (int8_t)rd8(ctx, u + 0x90u);
+                int8_t tz = (int8_t)rd8(ctx, u + 0x91u);
+                if (tx >= 0 && tx < 32 && tz >= 0 && tz < 32) {
+                    uint32_t prev = owner[(int)tz][(int)tx];
+                    if (prev != 0u && prev != u) {
+                        /* Keep whichever unit's continuous position is closer to this tile center */
+                        float pwx = (float)tx + 0.5f, pwz = (float)tz + 0.5f;
+                        float uwx = (float)tx + 0.5f, uwz = (float)tz + 0.5f;
+                        fe5e_fpos_sync_or_get(&g_fpos, prev, tx, tz, &pwx, &pwz);
+                        fe5e_fpos_sync_or_get(&g_fpos, u,    tx, tz, &uwx, &uwz);
+                        float tcx = (float)tx + 0.5f, tcz = (float)tz + 0.5f;
+                        float pd2 = (pwx - tcx) * (pwx - tcx) + (pwz - tcz) * (pwz - tcz);
+                        float ud2 = (uwx - tcx) * (uwx - tcx) + (uwz - tcz) * (uwz - tcz);
+
+                        uint32_t mover = (ud2 >= pd2) ? u : prev;
+                        float mwx = (mover == u) ? uwx : pwx;
+                        float mwz = (mover == u) ? uwz : pwz;
+                        if (mover == prev) {
+                            owner[(int)tz][(int)tx] = u;
+                        }
+
+                        FmTerrainQueryCtx tq;
+                        init_terrain_query_ctx(ctx, mover, &tq);
+                        int8_t ntx = tx, ntz = tz;
+                        if (fm_pick_free_logical_tile(ctx, mi, mover, &tq, mwx, mwz, &ntx, &ntz) &&
+                            (ntx != tx || ntz != tz)) {
+                            if (fm_writable(ctx, mover + 0x90u, 2u)) {
+                                wr8(ctx, mover + 0x90u, (uint8_t)ntx);
+                                wr8(ctx, mover + 0x91u, (uint8_t)ntz);
+                            }
+                            /* Keep stowed Pair-Up partner synced to Lead's logical tile */
+                            uint32_t mfl = rd32(ctx, mover + 0x94u);
+                            uint32_t partner = rd32(ctx, mover + 0x70u);
+                            if ((mfl & 0x02u) != 0u && partner >= 0x00100000u &&
+                                fm_writable(ctx, partner + 0x90u, 2u)) {
+                                wr8(ctx, partner + 0x90u, (uint8_t)ntx);
+                                wr8(ctx, partner + 0x91u, (uint8_t)ntz);
+                            }
+                            /* Preserve continuous visual coordinates with zero sprite jump! */
+                            fe5e_fpos_set(&g_fpos, mover, mwx, mwz, ntx, ntz);
+                            owner[(int)ntz][(int)ntx] = mover;
+                            need_rebuild = true;
+                            fe5e_log_cat(
+                                FE5E_LVL_INFO, FE5E_CAT_MOVE,
+                                "[5E MOVE] Repaired logical tile collision at (%d,%d): reassigned 0x%08X -> (%d,%d) (visual=(%.2f,%.2f))",
+                                (int)tx, (int)tz, mover, (int)ntx, (int)ntz, mwx, mwz
+                            );
+                        }
+                    } else {
+                        owner[(int)tz][(int)tx] = u;
+                    }
+
+                    /* Detect missing/stale MapInfo+0x452 (unconditional all-unit grid, immune to
+                     * fog-of-war!) ONLY when this tile isn't still an unresolvable collision. */
+                    int8_t cur_tx = (int8_t)rd8(ctx, u + 0x90u);
+                    int8_t cur_tz = (int8_t)rd8(ctx, u + 0x91u);
+                    uint8_t slot  = rd8(ctx, u + 0x8Cu);
+                    if (slot != 0u && cur_tx >= 0 && cur_tx < 32 && cur_tz >= 0 && cur_tz < 32 &&
+                        owner[(int)cur_tz][(int)cur_tx] == u) {
+                        uint32_t cell = (uint32_t)(int)cur_tx | ((uint32_t)(int)cur_tz << 5);
+                        if (rd8(ctx, mi + 0x452u + cell) != slot) {
+                            need_rebuild = true;
+                        }
+                    }
+                }
+            }
+            u = rd32(ctx, u + 0x0Cu);
+        }
+    }
+
+    if (need_rebuild) {
+        fm_call_guest(ctx, 0x002F712Cu, f_002F712C, mi + 0x52u, 0u, 0u, 0u);
+        fm_call_guest(ctx, 0x002F6ED4u, f_002F6ED4, mi + 0xB85Cu, 0u, 0u, 0u);
+        fm_mark_minimap_dirty(ctx, mi);
+        g_idle_force_card_refresh = true;
+    }
+}
+
 void fe5e_free_move_on_idle_tick_pre(Context *ctx, uint32_t human_ptr) {
     (void)human_ptr;
     if (!fm_is_free_cursor_active(ctx)) return;
     g_idle_active_frame = rd32(ctx, FE_FRAME_COUNTER_ADDR);
+
+    /* MapSeqHuman::TickIdle only runs during active player idle map browse:
+     * clear any stale move/cancel flags and guarantee the overworld cursor's
+     * visibility bits (cursor+0x38 & 0x03) are restored so it can NEVER go invisible
+     * after [Y] menu B-cancel, direct walk commits, Pair Up, or phase transitions! */
+    g_ghost.active       = false;
+    g_bg3_cancel_to_idle = false;
+
+    uint32_t mi     = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+    fm_repair_occupancy_grid_if_needed(ctx, mi);
+    uint32_t cursor = (mi >= 0x00100000u) ? rd32(ctx, mi + 0x18u) : 0u;
+    if (cursor >= 0x00100000u && fm_writable(ctx, cursor, 0x40u)) {
+        if (g_bg3_restore_cursor) {
+            g_bg3_restore_cursor = false;
+            wrf32(ctx, cursor + 0x04u, g_bg3_restore_cx);
+            wrf32(ctx, cursor + 0x08u, g_bg3_restore_cz);
+            wrf32(ctx, cursor + 0x0Cu, g_bg3_restore_cx);
+            wrf32(ctx, cursor + 0x10u, g_bg3_restore_cz);
+            wrf32(ctx, cursor + 0x14u, g_bg3_restore_cx);
+            wrf32(ctx, cursor + 0x18u, g_bg3_restore_cz);
+            /* Cancel any integer-tile glide started by CancelMove (f_002DCAB0) */
+            wr32(ctx, cursor + 0x38u, rd32(ctx, cursor + 0x38u) & ~0x10u);
+        }
+
+        uint32_t ms = rd32(ctx, FE_MAP_STATUS_PTR_ADDR);
+        uint8_t active_fac = (ms >= 0x00100000u) ? rd8(ctx, ms + 0x08u) : 0u;
+        if (active_fac == 0u && !g_brackets_restore.active && !g_glove_restore.active) {
+            uint32_t cfl = rd32(ctx, cursor + 0x38u);
+            if ((cfl & 0x03u) == 0u) {
+                wr32(ctx, cursor + 0x38u, cfl | 0x03u);
+            }
+        }
+    }
 }
 
 /* Returns a Unit* needing a native yield-safe tail-call to f_002EB31C (ShowUnitCard)
@@ -3150,32 +3736,50 @@ uint32_t fe5e_free_move_on_idle_tick_post(Context *ctx, uint32_t human_ptr) {
     uint32_t hov = fm_find_unit_at_cursor(ctx, cx, cz, FE5E_CURSOR_HOVER_RADIUS);
     uint32_t card_unit = 0u;
 
-    if (hov != g_idle_hovered_unit) {
+    if (hov != g_idle_hovered_unit || (g_idle_force_card_refresh && hov >= 0x00100000u)) {
+        bool unit_changed = (hov != g_idle_hovered_unit);
         g_idle_hovered_unit = hov;
+        g_idle_force_card_refresh = false;
 
-        /* Stop previous hovered unit's idle march animation */
-        uint32_t prev_march = rd32(ctx, human_ptr + 0x2Cu);
-        if (prev_march >= 0x00100000u && prev_march != hov) {
-            uint32_t pa = rd32(ctx, prev_march + 0x7Cu);
-            if (pa >= 0x00100000u) {
-                fm_call_guest(ctx, 0x002EBE54u, f_002EBE54, pa, 1u, 0u, 0u);
+        if (unit_changed) {
+            /* Stop previous hovered unit's idle march animation */
+            uint32_t prev_march = rd32(ctx, human_ptr + 0x2Cu);
+            if (prev_march >= 0x00100000u && prev_march != hov) {
+                uint32_t pa = rd32(ctx, prev_march + 0x7Cu);
+                if (pa >= 0x00100000u) {
+                    fm_call_guest(ctx, 0x002EBE54u, f_002EBE54, pa, 1u, 0u, 0u);
+                }
+                wr32(ctx, human_ptr + 0x2Cu, 0u);
             }
-            wr32(ctx, human_ptr + 0x2Cu, 0u);
         }
 
         if (hov >= 0x00100000u) {
-            uint32_t ms = rd32(ctx, FE_MAP_STATUS_PTR_ADDR);
-            uint8_t active_fac = (ms >= 0x00100000u) ? rd8(ctx, ms + 0x08u) : 0u;
-            uint32_t ufl = rd32(ctx, hov + 0x94u);
-            if (get_unit_faction(ctx, hov) == active_fac && (ufl & 1u) == 0u) {
-                uint32_t ha = rd32(ctx, hov + 0x7Cu);
-                if (ha >= 0x00100000u) {
-                    fm_call_guest(ctx, 0x002DC6B4u, f_002DC6B4, ha, 1u, 0u, 0u);
-                    wr32(ctx, human_ptr + 0x2Cu, hov);
+            if (unit_changed) {
+                uint32_t ms = rd32(ctx, FE_MAP_STATUS_PTR_ADDR);
+                uint8_t active_fac = (ms >= 0x00100000u) ? rd8(ctx, ms + 0x08u) : 0u;
+                uint32_t ufl = rd32(ctx, hov + 0x94u);
+                if (get_unit_faction(ctx, hov) == active_fac && (ufl & 1u) == 0u) {
+                    uint32_t ha = rd32(ctx, hov + 0x7Cu);
+                    if (ha >= 0x00100000u) {
+                        fm_call_guest(ctx, 0x002DC6B4u, f_002DC6B4, ha, 1u, 0u, 0u);
+                        wr32(ctx, human_ptr + 0x2Cu, hov);
+                    }
                 }
             }
-            /* Hand back to f_00177040 for native yield-safe tail-call to f_002EB31C! */
-            card_unit = hov;
+            /* Hand back to f_00177040 for native yield-safe tail-call to f_002EB31C!
+             * Guard against redundant ShowUnitCard calls when MapPanel (*0x004D619C) is
+             * ALREADY displaying this exact unit (f_002EB31C unconditionally wipes HelpManager
+             * via f_002C8FC4 -> f_002B78FC, which cancels bottom-screen tooltips mid-click!). */
+            bool already_shown = false;
+            if (!unit_changed) {
+                uint32_t mp = rd32(ctx, 0x004D619Cu);
+                if (mp >= 0x00100000u && rd32(ctx, mp + 0x40u) == hov) {
+                    already_shown = true;
+                }
+            }
+            if (!already_shown) {
+                card_unit = hov;
+            }
         }
     }
 
@@ -3198,36 +3802,14 @@ void f_00177C50(Context *ctx) {
         if (fm_is_free_cursor_active(ctx)) {
             uint32_t mi     = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
             uint32_t cursor = (mi >= 0x00100000u) ? rd32(ctx, mi + 0x18u) : 0u;
-            if (cursor >= 0x00100000u && fm_writable(ctx, cursor + 0x14u, 8u)) {
+            if (cursor >= 0x00100000u) {
                 float cx = rdf32(ctx, cursor + 0x04u);
                 float cz = rdf32(ctx, cursor + 0x08u);
                 uint32_t u = fm_find_unit_at_cursor(ctx, cx, cz, FE5E_CURSOR_HOVER_RADIUS);
-
-                g_select_restore.active     = true;
-                g_select_restore.cursor_ptr = cursor;
-                g_select_restore.orig_tx    = rdf32(ctx, cursor + 0x14u);
-                g_select_restore.orig_tz    = rdf32(ctx, cursor + 0x18u);
-
-                if (u >= 0x00100000u) {
-                    /* Align tile lookup directly onto the proximity-matched unit's occupied cell */
-                    int8_t utx = (int8_t)rd8(ctx, u + 0x90u);
-                    int8_t utz = (int8_t)rd8(ctx, u + 0x91u);
-                    wrf32(ctx, cursor + 0x14u, (float)utx + 0.5f);
-                    wrf32(ctx, cursor + 0x18u, (float)utz + 0.5f);
-                } else {
-                    /* Cursor is on empty ground: ensure we don't accidentally pick a unit
-                     * sharing the same integer cell outside the circular cursor radius! */
-                    int itx = (int)floorf(g_select_restore.orig_tx);
-                    int itz = (int)floorf(g_select_restore.orig_tz);
-                    uint32_t occ = fm_call_guest(
-                        ctx, 0x002EB280u, f_002EB280,
-                        mi + 0x52u, (uint32_t)itx, (uint32_t)itz, 0u
-                    );
-                    if (occ >= 0x00100000u) {
-                        wrf32(ctx, cursor + 0x14u, 0.5f);
-                        wrf32(ctx, cursor + 0x18u, 0.5f);
-                    }
+                if (u >= 0x00100000u && fe5e_downed_is_downed(u)) {
+                    u = 0u; /* Cannot select/command a BG3 Downed unit */
                 }
+                fm_cursor_grid_swap_begin(ctx, &g_select_restore, mi, cursor, u);
             }
         }
     }
@@ -3235,9 +3817,67 @@ void f_00177C50(Context *ctx) {
     __orig_f_00177C50(ctx);
 
     if (ctx->exit == EXIT_NONE && g_select_restore.active) {
-        wrf32(ctx, g_select_restore.cursor_ptr + 0x14u, g_select_restore.orig_tx);
-        wrf32(ctx, g_select_restore.cursor_ptr + 0x18u, g_select_restore.orig_tz);
-        g_select_restore.active = false;
+        fm_cursor_grid_swap_end(ctx, &g_select_restore);
+        g_idle_force_card_refresh = true;
+    }
+}
+
+/* Hook: f_0017697C — MapSeqHuman::ToggleEnemyDangerRange
+ * Ensures pressing A/B to toggle an enemy's individual Danger Range targets the EXACT
+ * enemy under our continuous circular cursor (never an adjacent unit sharing the integer cell!). */
+void f_0017697C(Context *ctx) {
+    if (ctx->r[15] == 0x0017697Cu) {
+        g_danger_restore.active = false;
+        if (fm_is_free_cursor_active(ctx)) {
+            uint32_t mi     = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+            uint32_t cursor = (mi >= 0x00100000u) ? rd32(ctx, mi + 0x18u) : 0u;
+            if (cursor >= 0x00100000u) {
+                float cx = rdf32(ctx, cursor + 0x04u);
+                float cz = rdf32(ctx, cursor + 0x08u);
+                uint32_t u = fm_find_unit_at_cursor(ctx, cx, cz, FE5E_CURSOR_HOVER_RADIUS);
+                fm_cursor_grid_swap_begin(ctx, &g_danger_restore, mi, cursor, u);
+            }
+        }
+    }
+
+    __orig_f_0017697C(ctx);
+
+    if (ctx->exit == EXIT_NONE && g_danger_restore.active) {
+        fm_cursor_grid_swap_end(ctx, &g_danger_restore);
+        g_idle_force_card_refresh = true;
+    }
+}
+
+/* Hook: f_002DD704 — MapSeqHuman::FindNextCycleUnit(human, cur_unit)
+ * Supplies the exact continuous-hovered unit as cur_unit and records the chosen target unit
+ * so JumpToTile (f_003F2A3C) lands squarely on THAT unit's continuous (wx, wz)! */
+static bool g_l_cycle_active = false;
+
+void f_002DD704(Context *ctx) {
+    if (ctx->r[15] == 0x002DD704u) {
+        g_l_cycle_active = false;
+        if (fm_is_free_cursor_active(ctx)) {
+            g_l_cycle_active = true;
+            uint32_t mi     = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+            uint32_t cursor = (mi >= 0x00100000u) ? rd32(ctx, mi + 0x18u) : 0u;
+            if (cursor >= 0x00100000u) {
+                float cx = rdf32(ctx, cursor + 0x04u);
+                float cz = rdf32(ctx, cursor + 0x08u);
+                ctx->r[1] = fm_find_unit_at_cursor(ctx, cx, cz, FE5E_CURSOR_HOVER_RADIUS);
+            }
+        }
+    }
+
+    __orig_f_002DD704(ctx);
+
+    if (ctx->exit == EXIT_NONE && g_l_cycle_active) {
+        g_l_cycle_active = false;
+        uint32_t chosen = ctx->r[0];
+        if (chosen >= 0x00100000u) {
+            g_last_l_cycle_unit       = chosen;
+            g_last_l_cycle_frame      = rd32(ctx, FE_FRAME_COUNTER_ADDR);
+            g_idle_force_card_refresh = true;
+        }
     }
 }
 
@@ -3263,19 +3903,31 @@ void f_003F2A3C(Context *ctx) {
         uint32_t mi = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
         if (mi >= 0x00100000u && cursor >= 0x00100000u && tx >= 0 && tx < 32 && tz >= 0 && tz < 32) {
             uint32_t u = 0u;
-            /* 1. Check active MapTarget entries first so Target Select always resolves the exact target unit */
-            uint32_t map_target = rd32(ctx, mi + 0x1Cu);
-            if (map_target >= 0x00100000u) {
-                int32_t cnt = (int32_t)rd32(ctx, map_target + 0x608u);
-                if (cnt > 0 && cnt <= 64) {
-                    for (int32_t ti = 0; ti < cnt; ++ti) {
-                        uint32_t ent = map_target + 0x08u + (uint32_t)ti * 12u;
-                        int8_t etx = (int8_t)rd8(ctx, ent + 0x05u);
-                        int8_t etz = (int8_t)rd8(ctx, ent + 0x06u);
-                        uint32_t tu = rd32(ctx, ent + 0x00u);
-                        if (etx == (int8_t)tx && etz == (int8_t)tz && tu >= 0x00100000u) {
-                            u = tu;
-                            break;
+            /* 0. If L-button cycler (f_002DD704) just chose a specific unit on this tile, use it directly! */
+            if (g_last_l_cycle_unit >= 0x00100000u) {
+                uint32_t cur_f = rd32(ctx, FE_FRAME_COUNTER_ADDR);
+                if ((cur_f - g_last_l_cycle_frame) <= 1u &&
+                    (int32_t)(int8_t)rd8(ctx, g_last_l_cycle_unit + 0x90u) == tx &&
+                    (int32_t)(int8_t)rd8(ctx, g_last_l_cycle_unit + 0x91u) == tz) {
+                    u = g_last_l_cycle_unit;
+                }
+                g_last_l_cycle_unit = 0u;
+            }
+            /* 1. Check active MapTarget entries so Target Select always resolves the exact target unit */
+            if (u < 0x00100000u) {
+                uint32_t map_target = rd32(ctx, mi + 0x1Cu);
+                if (map_target >= 0x00100000u) {
+                    int32_t cnt = (int32_t)rd32(ctx, map_target + 0x608u);
+                    if (cnt > 0 && cnt <= 64) {
+                        for (int32_t ti = 0; ti < cnt; ++ti) {
+                            uint32_t ent = map_target + 0x08u + (uint32_t)ti * 12u;
+                            int8_t etx = (int8_t)rd8(ctx, ent + 0x05u);
+                            int8_t etz = (int8_t)rd8(ctx, ent + 0x06u);
+                            uint32_t tu = rd32(ctx, ent + 0x00u);
+                            if (etx == (int8_t)tx && etz == (int8_t)tz && tu >= 0x00100000u) {
+                                u = tu;
+                                break;
+                            }
                         }
                     }
                 }
@@ -3310,6 +3962,71 @@ void f_003F2A3C(Context *ctx) {
  * facing, and smooth camera tracking!
  * ============================================================================ */
 void f_0038F680(Context *ctx) {
+    /* Smooth direct glide for Free-Placement Separate partner drop! */
+    if (ctx->r[15] == 0x0038F680u && g_sep_pending.active && !g_sep_pending.glide_done) {
+        const Fe5eDebugConfig *cfg = fe5e_debug_get();
+        uint32_t proc  = ctx->r[0];
+        uint32_t actor = (proc >= 0x00100000u) ? rd32(ctx, proc + 0x2Cu) : 0u;
+        uint32_t unit  = (actor >= 0x00100000u) ? rd32(ctx, actor + 0x00u) : 0u;
+        if (cfg && cfg->enable_free_movement && unit != 0u && unit == g_sep_pending.partner_unit) {
+            if (g_sep_pending.proc_ptr == 0u) {
+                g_sep_pending.proc_ptr = proc;
+                g_sep_pending.t        = 0.0f;
+                float ax = rdf32(ctx, actor + 0x04u);
+                float az = rdf32(ctx, actor + 0x0Cu);
+                if (ax > 0.01f || az > 0.01f) {
+                    g_sep_pending.start_wx = ax;
+                    g_sep_pending.start_wz = az;
+                }
+            }
+
+            float dx   = g_sep_pending.wx - g_sep_pending.start_wx;
+            float dz   = g_sep_pending.wz - g_sep_pending.start_wz;
+            float dist = sqrtf(dx * dx + dz * dz);
+
+            uint32_t fast_ptr = rd32(ctx, 0x004D5E0Cu);
+            float speed = 0.165f;
+            if (fast_ptr >= 0x00100000u &&
+                fm_call_guest(ctx, 0x002CB4B0u, f_002CB4B0, fast_ptr, 0u, 0u, 0u) != 0u) {
+                speed *= 2.0f;
+            }
+            if (dist < 0.05f) {
+                g_sep_pending.t = 1.0f;
+            } else {
+                g_sep_pending.t += speed / dist;
+                if (g_sep_pending.t > 1.0f) g_sep_pending.t = 1.0f;
+            }
+
+            float wx = g_sep_pending.start_wx + dx * g_sep_pending.t;
+            float wz = g_sep_pending.start_wz + dz * g_sep_pending.t;
+            float wy = sample_map_height(ctx, wx, wz, true);
+            wrf32(ctx, actor + 0x04u, wx);
+            wrf32(ctx, actor + 0x08u, wy);
+            wrf32(ctx, actor + 0x0Cu, wz);
+
+            if (dist > 1e-4f && ensure_scratch_buf(ctx)) {
+                uint32_t p_vel = g_scratch_buf + 0xA0u;
+                wrf32(ctx, p_vel + 0x00u, (dx / dist) * 0.25f);
+                wrf32(ctx, p_vel + 0x04u, 0.0f);
+                wrf32(ctx, p_vel + 0x08u, (dz / dist) * 0.25f);
+                fm_call_guest(ctx, 0x00282144u, f_00282144, actor, p_vel, 0u, 0u);
+            }
+
+            if (g_sep_pending.t >= 1.0f) {
+                fe5e_fpos_set(&g_fpos, unit, g_sep_pending.wx, g_sep_pending.wz,
+                              g_sep_pending.tx, g_sep_pending.tz);
+                if (dist > 1e-4f) {
+                    fe5e_camera_set_unit_facing_deg(unit, atan2f(dx, -dz) * (180.0f / 3.14159265f));
+                }
+                g_sep_pending.glide_done = true;
+                g_sep_pending.proc_ptr   = 0u;
+                fm_call_guest(ctx, 0x0030FCA8u, f_0030FCA8, proc, 0u, 0u, 0u);
+            }
+            ctx->r[15] = ctx->r[14];
+            return;
+        }
+    }
+
     if (ctx->r[15] == 0x0038F680u && g_walk.armed) {
         const Fe5eDebugConfig *cfg = fe5e_debug_get();
         uint32_t proc  = ctx->r[0];
@@ -3415,6 +4132,15 @@ void f_002F729C(Context *ctx) {
         uint32_t actor = ctx->r[0];
         if (cfg && cfg->enable_free_movement && actor >= 0x00100000u) {
             uint32_t u = rd32(ctx, actor + 0x00u);
+            if (u >= 0x00100000u && g_sep_pending.active && u == g_sep_pending.partner_unit) {
+                int8_t stx = (int8_t)rd8(ctx, u + 0x90u);
+                int8_t stz = (int8_t)rd8(ctx, u + 0x91u);
+                if ((rd32(ctx, u + 0x94u) & 4u) == 0u &&
+                    stx == g_sep_pending.tx && stz == g_sep_pending.tz) {
+                    fe5e_fpos_set(&g_fpos, u, g_sep_pending.wx, g_sep_pending.wz, stx, stz);
+                    g_sep_pending.active = false;
+                }
+            }
             if (u >= 0x00100000u && (rd32(ctx, u + 0x94u) & 2u) != 0u) {
                 uint32_t p = rd32(ctx, u + 0x70u);
                 if (p >= 0x00100000u) {
@@ -3464,6 +4190,14 @@ void f_002CB3F0(Context *ctx) {
             if (u >= 0x00100000u) {
                 int8_t tx = (int8_t)rd8(ctx, u + 0x90u);
                 int8_t tz = (int8_t)rd8(ctx, u + 0x91u);
+
+                /* Commit pending Free-Placement Separate continuous position the instant partner lands */
+                if (g_sep_pending.active && u == g_sep_pending.partner_unit &&
+                    (rd32(ctx, u + 0x94u) & 4u) == 0u &&
+                    tx == g_sep_pending.tx && tz == g_sep_pending.tz) {
+                    fe5e_fpos_set(&g_fpos, u, g_sep_pending.wx, g_sep_pending.wz, tx, tz);
+                    g_sep_pending.active = false;
+                }
 
                 /* Preserve Awakening's exact Pair-Up Lead/Backline delta just computed in vfp[0,2] */
                 float orig_x = u2f(ctx->vfp[0]);
@@ -3631,7 +4365,18 @@ void f_002DACB8(Context *ctx) {
     if (ctx->r[15] == 0x002DACB8u) {
         const Fe5eDebugConfig *cfg = fe5e_debug_get();
         if (cfg && cfg->enable_free_movement && g_walk.armed && ctx->r[1] == g_walk.unit_ptr) {
-            ctx->r[0]  = 0u; /* Path already validated by continuous ghost engine! */
+            bool force_menu = g_bg3_force_open_menu;
+            g_bg3_force_open_menu = false;
+            if (cfg->enable_5e_actions && cfg->bg3_direct_move && !force_menu && g_walk.total_arc > 0.05f) {
+                /* BG3 Commit-on-Move: return 1 so f_00177ED4 routes directly to Label 0x1C (MapSeqMind),
+                 * walking smoothly along g_walk.trail, firing OAs, deducting only distance moved, and
+                 * staying right there without popping open the Unit Command Menu! */
+                fe5e_actions_arm_bg3_direct_move();
+                ctx->r[0]  = 1u;
+                ctx->r[15] = ctx->r[14];
+                return;
+            }
+            ctx->r[0]  = 0u; /* Path already validated by continuous ghost engine -> Label 0x0B menu */
             ctx->r[15] = ctx->r[14];
             return;
         }
@@ -3686,6 +4431,203 @@ static void fm_map_target_append(
     }
 }
 
+static void fm_map_target_append_tile(Context *ctx, uint32_t mt, int8_t tx, int8_t tz) {
+    int32_t cnt = (int32_t)rd32(ctx, mt + 0x608u);
+    if (cnt < 0 || cnt >= 120) return;
+    uint32_t entry = mt + 0x08u + (uint32_t)cnt * 12u;
+    if (!fm_writable(ctx, entry, 12u)) return;
+
+    wr32(ctx, entry + 0x00u, 0u);
+    wr8(ctx,  entry + 0x04u, 0u);
+    wr8(ctx,  entry + 0x05u, (uint8_t)tx);
+    wr8(ctx,  entry + 0x06u, (uint8_t)tz);
+    wr8(ctx,  entry + 0x07u, 0xFFu);
+    wr8(ctx,  entry + 0x08u, 0u);
+    wr32(ctx, mt + 0x608u, (uint32_t)(cnt + 1));
+}
+
+/*
+ * Validates a continuous drop point (wx, wz) for Free-Placement Separate:
+ *   1. Distance from lead (lead_wx, lead_wz) is within [FE5E_SEPARATE_MIN_R, FE5E_SEPARATE_MAX_R].
+ *   2. Inside playable map bounds with body clearance margin.
+ *   3. Terrain at (wx, wz), 4 cardinal body probes, and line-of-sight samples from lead
+ *      are all passable for partner_u's movement type (respecting flying vs foot/cavalry!).
+ *   4. No body-disc overlap with any live on-map unit (lead, allies, or enemies).
+ *   5. Resolves an unoccupied, passable logical tile (out_tx, out_tz) for Awakening's MapGrid.
+ */
+static bool fm_separate_eval_spot(
+    Context *ctx,
+    uint32_t lead_u,
+    uint32_t partner_u,
+    float lead_wx,
+    float lead_wz,
+    float wx,
+    float wz,
+    int8_t *out_tx,
+    int8_t *out_tz
+) {
+    (void)lead_u;
+    if (partner_u < 0x00100000u) return false;
+
+    float ldx = wx - lead_wx;
+    float ldz = wz - lead_wz;
+    float dist = sqrtf(ldx * ldx + ldz * ldz);
+    if (dist < FE5E_SEPARATE_MIN_R - 0.005f || dist > FE5E_SEPARATE_MAX_R + 0.005f) {
+        return false;
+    }
+
+    float min_x, min_z, max_x, max_z;
+    get_map_playable_bounds(ctx, &min_x, &min_z, &max_x, &max_z);
+    if (wx < min_x + 0.20f || wx > max_x - 0.20f ||
+        wz < min_z + 0.20f || wz > max_z - 0.20f) {
+        return false;
+    }
+
+    FmTerrainQueryCtx tq;
+    init_terrain_query_ctx(ctx, partner_u, &tq);
+
+    int base_tx = (int)floorf(wx);
+    int base_tz = (int)floorf(wz);
+    if (fm_query_terrain_cost(&tq, base_tx, base_tz) <= 0.0f) return false;
+
+    /* 4 cardinal body-clearance probes so partner doesn't clip into walls/pillars/cliffs */
+    const float r_clr = 0.20f;
+    static const float clr_dx[4] = {  1.0f, -1.0f,  0.0f,  0.0f };
+    static const float clr_dz[4] = {  0.0f,  0.0f,  1.0f, -1.0f };
+    for (int i = 0; i < 4; ++i) {
+        int ptx = (int)floorf(wx + clr_dx[i] * r_clr);
+        int ptz = (int)floorf(wz + clr_dz[i] * r_clr);
+        if (fm_query_terrain_cost(&tq, ptx, ptz) <= 0.0f) return false;
+    }
+
+    /* Line-of-sight / wall-obstruction probes from lead to drop point */
+    static const float los_t[2] = { 0.35f, 0.65f };
+    for (int i = 0; i < 2; ++i) {
+        float mx = lead_wx + ldx * los_t[i];
+        float mz = lead_wz + ldz * los_t[i];
+        if (fm_query_terrain_cost(&tq, (int)floorf(mx), (int)floorf(mz)) <= 0.0f) {
+            return false;
+        }
+    }
+
+    /* Single scan of all live on-map units for body-disc overlap + MapGrid tile occupancy */
+    uint32_t occ_rows[32];
+    memset(occ_rows, 0, sizeof(occ_rows));
+    const float min_sep = FE5E_UNIT_MIN_SEP - 0.02f;
+    const float min_sep2 = min_sep * min_sep;
+
+    uint32_t pool_base = rd32(ctx, FE_UNIT_POOL_PTR_ADDR);
+    if (pool_base >= 0x00100000u) {
+        for (uint32_t fac = 0u; fac < 3u; ++fac) {
+            uint32_t u = rd32(ctx, pool_base + fac * 0x0Cu);
+            int guard = 0;
+            while (u >= 0x00100000u && guard++ < 128) {
+                if (u != partner_u) {
+                    uint32_t fl = rd32(ctx, u + 0x94u);
+                    uint8_t  hp = rd8(ctx, u + 0x8Fu);
+                    if (hp > 0u && (fl & (0xC0u | 0x20u | 0x04u)) == 0u) {
+                        int8_t utx = (int8_t)rd8(ctx, u + 0x90u);
+                        int8_t utz = (int8_t)rd8(ctx, u + 0x91u);
+                        if (utx >= 0 && utx < 32 && utz >= 0 && utz < 32) {
+                            occ_rows[(uint32_t)utz] |= (1u << (uint32_t)utx);
+                            float uwx = 0.0f, uwz = 0.0f;
+                            fe5e_fpos_sync_or_get(&g_fpos, u, utx, utz, &uwx, &uwz);
+                            float ddx = wx - uwx;
+                            float ddz = wz - uwz;
+                            if (ddx * ddx + ddz * ddz < min_sep2) {
+                                return false;
+                            }
+                        }
+                    }
+                }
+                u = rd32(ctx, u + 0x0Cu);
+            }
+        }
+    }
+
+    /* Resolve clean unoccupied logical tile for Awakening's MapGrid */
+    uint32_t mi = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+    int tx_min = (int)floorf(min_x);
+    int tz_min = (int)floorf(min_z);
+    int tx_max = (int)ceilf(max_x) - 1;
+    int tz_max = (int)ceilf(max_z) - 1;
+    if (tx_min < 0) tx_min = 0;
+    if (tz_min < 0) tz_min = 0;
+    if (tx_max > 31) tx_max = 31;
+    if (tz_max > 31) tz_max = 31;
+
+    if (base_tx >= tx_min && base_tx <= tx_max && base_tz >= tz_min && base_tz <= tz_max &&
+        (occ_rows[(uint32_t)base_tz] & (1u << (uint32_t)base_tx)) == 0u &&
+        (mi < 0x00100000u || !fm_tile_occupied_by_other(ctx, mi, partner_u, base_tx, base_tz))) {
+        if (out_tx) *out_tx = (int8_t)base_tx;
+        if (out_tz) *out_tz = (int8_t)base_tz;
+        return true;
+    }
+
+    for (int rad = 1; rad <= 3; ++rad) {
+        int best_tx = -1, best_tz = -1;
+        float best_d2 = 1e9f;
+        for (int oz = -rad; oz <= rad; ++oz) {
+            for (int ox = -rad; ox <= rad; ++ox) {
+                if (ox == 0 && oz == 0) continue;
+                if (rad > 1 && ox > -rad && ox < rad && oz > -rad && oz < rad) continue;
+                int ntx = base_tx + ox;
+                int ntz = base_tz + oz;
+                if (ntx < tx_min || ntx > tx_max || ntz < tz_min || ntz > tz_max) continue;
+                if ((occ_rows[(uint32_t)ntz] & (1u << (uint32_t)ntx)) != 0u) continue;
+                if (mi >= 0x00100000u && fm_tile_occupied_by_other(ctx, mi, partner_u, ntx, ntz)) continue;
+                if (fm_query_terrain_cost(&tq, ntx, ntz) <= 0.0f) continue;
+                float cx = (float)ntx + 0.5f;
+                float cz = (float)ntz + 0.5f;
+                float d2 = (cx - wx) * (cx - wx) + (cz - wz) * (cz - wz);
+                if (d2 < best_d2) {
+                    best_d2 = d2;
+                    best_tx = ntx;
+                    best_tz = ntz;
+                }
+            }
+        }
+        if (best_tx >= 0) {
+            if (out_tx) *out_tx = (int8_t)best_tx;
+            if (out_tz) *out_tz = (int8_t)best_tz;
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool fm_separate_find_default_spot(
+    Context *ctx,
+    uint32_t lead_u,
+    uint32_t partner_u,
+    float lead_wx,
+    float lead_wz,
+    float *out_wx,
+    float *out_wz,
+    int8_t *out_tx,
+    int8_t *out_tz
+) {
+    static const float radii[3] = { 1.05f, 0.85f, 1.35f };
+    float base_rad = fe5e_camera_get_unit_facing_deg(lead_u) * (3.14159265f / 180.0f);
+    for (int ri = 0; ri < 3; ++ri) {
+        float r = radii[ri];
+        for (int ai = 0; ai < 16; ++ai) {
+            float ang = base_rad + (float)ai * (6.28318531f / 16.0f);
+            float cx = lead_wx + sinf(ang) * r;
+            float cz = lead_wz - cosf(ang) * r;
+            int8_t tx = 0, tz = 0;
+            if (fm_separate_eval_spot(ctx, lead_u, partner_u, lead_wx, lead_wz, cx, cz, &tx, &tz)) {
+                if (out_wx) *out_wx = cx;
+                if (out_wz) *out_wz = cz;
+                if (out_tx) *out_tx = tx;
+                if (out_tz) *out_tz = tz;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void f_002DD5D4(Context *ctx) {
     if (ctx->r[15] == 0x002DD5D4u) {
         const Fe5eDebugConfig *cfg = fe5e_debug_get();
@@ -3694,7 +4636,7 @@ void f_002DD5D4(Context *ctx) {
             uint8_t mode = rd8(ctx, mt + 0x06u);
             bool handle = (mode == 0x02u || mode == 0x03u || mode == 0x04u ||
                            mode == 0x06u || mode == 0x0Cu || mode == 0x10u ||
-                           mode == 0x12u || mode == 0x1Bu || mode == 0x1Cu);
+                           mode == 0x12u || mode == 0x13u || mode == 0x1Bu || mode == 0x1Cu);
             if (handle) {
                 uint32_t actor_u = rd32(ctx, mt + 0x00u);
                 wr32(ctx, mt + 0x608u, 0u);
@@ -3716,6 +4658,23 @@ void f_002DD5D4(Context *ctx) {
                 float uz = (float)eval_tz + 0.5f;
                 if (eval_tx == unit_tx && eval_tz == unit_tz) {
                     fe5e_fpos_sync_or_get(&g_fpos, actor_u, unit_tx, unit_tz, &ux, &uz);
+                }
+
+                /* Separate (0x13): enable whenever ANY valid unobstructed continuous drop spot
+                 * exists inside the 1.50u ring (including diagonals & sub-tile gaps!). */
+                if (mode == 0x13u) {
+                    uint32_t partner_u = rd32(ctx, actor_u + 0x70u);
+                    if (partner_u >= 0x00100000u && (rd32(ctx, actor_u + 0x94u) & 2u) != 0u) {
+                        float def_wx = 0.0f, def_wz = 0.0f;
+                        int8_t def_tx = 0, def_tz = 0;
+                        if (fm_separate_find_default_spot(ctx, actor_u, partner_u, ux, uz,
+                                                          &def_wx, &def_wz, &def_tx, &def_tz)) {
+                            fm_map_target_append_tile(ctx, mt, def_tx, def_tz);
+                            wr32(ctx, mt + 0x618u, 0u);
+                        }
+                    }
+                    ctx->r[15] = ctx->r[14];
+                    return;
                 }
 
                 uint32_t pool_base = rd32(ctx, FE_UNIT_POOL_PTR_ADDR);
@@ -3893,6 +4852,203 @@ void f_002DD5D4(Context *ctx) {
 }
 
 /* ============================================================================
+ * Hook #123: f_001FF178 — MapSeqTargetSelect::Tick(MapSeqTargetSelect *proc)
+ *
+ * When targeting Separate (mt_mode == 0x13) in Free Movement mode, replaces
+ * Awakening's 4-cardinal tile cycling with smooth analog/D-Pad free placement
+ * anywhere inside the 1.50u Separate ring (terrain passability, wall/LOS
+ * clearance, and unit body-disc occupancy validated every frame).
+ * ============================================================================ */
+void f_001FF178(Context *ctx) {
+    if (ctx->r[15] == 0x001FF178u && fm_is_free_cursor_active(ctx)) {
+        uint32_t proc = ctx->r[0];
+        uint32_t mi   = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+        uint32_t mt   = (mi >= 0x00100000u) ? rd32(ctx, mi + 0x1Cu) : 0u;
+        uint8_t  mode = (mt >= 0x00100000u) ? rd8(ctx, mt + 0x06u) : 0u;
+
+        if (mode != 0x13u) {
+            g_sep.active = false;
+            __orig_f_001FF178(ctx);
+            return;
+        }
+
+        uint32_t lead_u    = rd32(ctx, mt + 0x00u);
+        uint32_t partner_u = (lead_u >= 0x00100000u) ? rd32(ctx, lead_u + 0x70u) : 0u;
+        if (lead_u < 0x00100000u || partner_u < 0x00100000u || proc < 0x00100000u) {
+            g_sep.active = false;
+            __orig_f_001FF178(ctx);
+            return;
+        }
+
+        /* Initialize continuous Separate picker on first tick of this target session */
+        if (!g_sep.active || g_sep.proc_ptr != proc || g_sep.lead_unit != lead_u) {
+            memset(&g_sep, 0, sizeof(g_sep));
+            float lwx = 0.0f, lwz = 0.0f;
+            fm_get_live_unit_pos(ctx, lead_u, &lwx, &lwz);
+
+            float dwx = lwx + 1.0f, dwz = lwz;
+            int8_t dtx = (int8_t)floorf(dwx), dtz = (int8_t)floorf(dwz);
+            bool ok = fm_separate_find_default_spot(ctx, lead_u, partner_u, lwx, lwz,
+                                                    &dwx, &dwz, &dtx, &dtz);
+            g_sep.active       = true;
+            g_sep.proc_ptr     = proc;
+            g_sep.lead_unit    = lead_u;
+            g_sep.partner_unit = partner_u;
+            g_sep.lead_wx      = lwx;
+            g_sep.lead_wz      = lwz;
+            g_sep.drop_wx      = dwx;
+            g_sep.drop_wz      = dwz;
+            g_sep.drop_tx      = dtx;
+            g_sep.drop_tz      = dtz;
+            g_sep.valid        = ok;
+            g_sep.last_ms      = fm_now_ms();
+        }
+        g_sep.last_frame = rd32(ctx, FE_FRAME_COUNTER_ADDR);
+
+        uint32_t pad = rd32(ctx, FE_INPUT_PAD_PTR_ADDR);
+        uint32_t just_pressed = (pad >= 0x00100000u) ? rd32(ctx, pad + 0x10u) : 0u;
+        uint32_t held         = (pad >= 0x00100000u) ? rd32(ctx, pad + 0x08u) : 0u;
+        float lx              = (pad >= 0x00100000u) ? rdf32(ctx, pad + 0x00u) : 0.0f;
+        float ly              = (pad >= 0x00100000u) ? rdf32(ctx, pad + 0x04u) : 0.0f;
+
+        /* B button -> clean native cancel back to Unit Command menu */
+        if ((just_pressed & 0x02u) != 0u) {
+            g_sep.active = false;
+            __orig_f_001FF178(ctx);
+            return;
+        }
+
+        /* Smooth camera-relative analog stick + D-Pad steering inside the Separate circle */
+        if (fabsf(lx) < 0.08f && fabsf(ly) < 0.08f && (held & 0xF0u) != 0u) {
+            if (held & 0x10u) lx += 1.0f; /* Right */
+            if (held & 0x20u) lx -= 1.0f; /* Left */
+            if (held & 0x40u) ly += 1.0f; /* Up */
+            if (held & 0x80u) ly -= 1.0f; /* Down */
+        }
+
+        int64_t now_ms = fm_now_ms();
+        float dt = (g_sep.last_ms > 0) ? (float)(now_ms - g_sep.last_ms) * 0.001f : (1.0f / 60.0f);
+        g_sep.last_ms = now_ms;
+        dt = clampf_fm(dt, 1.0f / 240.0f, 1.0f / 15.0f);
+
+        float mag = sqrtf(lx * lx + ly * ly);
+        const float deadzone = 0.10f;
+        if (mag > deadzone) {
+            float rlx = 0.0f, rly = 0.0f;
+            fe5e_cam_rotate_stick(lx, ly, fe5e_camera_get_yaw_deg(), &rlx, &rly);
+            float wx_in =  rlx;
+            float wz_in = -rly;
+            float rmag  = sqrtf(wx_in * wx_in + wz_in * wz_in);
+            if (rmag > 1e-4f) {
+                float norm   = clampf_fm((mag - deadzone) / (1.0f - deadzone), 0.0f, 1.0f);
+                float shaped = norm * (0.45f + 0.55f * norm);
+                const float sep_speed = 4.8f;
+                g_sep.drop_wx += (wx_in / rmag) * shaped * sep_speed * dt;
+                g_sep.drop_wz += (wz_in / rmag) * shaped * sep_speed * dt;
+            }
+        }
+
+        /* Clamp drop reticle inside the 1.50u Separate circle and playable map bounds */
+        float rdx = g_sep.drop_wx - g_sep.lead_wx;
+        float rdz = g_sep.drop_wz - g_sep.lead_wz;
+        float rdist = sqrtf(rdx * rdx + rdz * rdz);
+        if (rdist > FE5E_SEPARATE_MAX_R) {
+            float s = FE5E_SEPARATE_MAX_R / rdist;
+            g_sep.drop_wx = g_sep.lead_wx + rdx * s;
+            g_sep.drop_wz = g_sep.lead_wz + rdz * s;
+        }
+        float min_x, min_z, max_x, max_z;
+        get_map_playable_bounds(ctx, &min_x, &min_z, &max_x, &max_z);
+        g_sep.drop_wx = clampf_fm(g_sep.drop_wx, min_x + 0.20f, max_x - 0.20f);
+        g_sep.drop_wz = clampf_fm(g_sep.drop_wz, min_z + 0.20f, max_z - 0.20f);
+
+        g_sep.valid = fm_separate_eval_spot(
+            ctx, g_sep.lead_unit, g_sep.partner_unit,
+            g_sep.lead_wx, g_sep.lead_wz,
+            g_sep.drop_wx, g_sep.drop_wz,
+            &g_sep.drop_tx, &g_sep.drop_tz
+        );
+
+        /* Keep MapCursor & 3D camera smoothly synced to the live reticle */
+        uint32_t cursor = rd32(ctx, mi + 0x18u);
+        if (cursor >= 0x00100000u && fm_writable(ctx, cursor, 0x20u)) {
+            wrf32(ctx, cursor + 0x04u, g_sep.drop_wx);
+            wrf32(ctx, cursor + 0x08u, g_sep.drop_wz);
+            wrf32(ctx, cursor + 0x0Cu, g_sep.drop_wx);
+            wrf32(ctx, cursor + 0x10u, g_sep.drop_wz);
+            wrf32(ctx, cursor + 0x14u, g_sep.drop_wx);
+            wrf32(ctx, cursor + 0x18u, g_sep.drop_wz);
+        }
+        uint32_t cam = rd32(ctx, mi + 0x14u);
+        if (cam >= 0x00100000u) {
+            fm_call_guest_vfp(
+                ctx, 0x002CC4A8u, NULL, cam, 0u, 0u, 0u,
+                g_sep.drop_wx, g_sep.drop_wz, NULL, NULL, NULL
+            );
+        }
+
+        /* A button -> confirm drop if valid, else buzz! */
+        if ((just_pressed & 0x01u) != 0u) {
+            if (!g_sep.valid) {
+                fm_play_se(ctx, 0x001787ECu); /* Blocked / occupied buzzer */
+                ctx->r[15] = ctx->r[14];
+                return;
+            }
+
+            /* Inject chosen logical tile into selected MapTargetEntry for native L_001FFC48 */
+            uint32_t sel_entry = rd32(ctx, proc + 0x344u);
+            if (sel_entry >= 0x00100000u && fm_writable(ctx, sel_entry, 12u)) {
+                wr32(ctx, sel_entry + 0x00u, 0u);
+                wr8(ctx,  sel_entry + 0x05u, (uint8_t)g_sep.drop_tx);
+                wr8(ctx,  sel_entry + 0x06u, (uint8_t)g_sep.drop_tz);
+            }
+            int32_t mt_sel = (int32_t)rd32(ctx, mt + 0x618u);
+            if (mt_sel >= 0 && mt_sel < 120) {
+                uint32_t e2 = mt + 0x08u + (uint32_t)mt_sel * 12u;
+                if (fm_writable(ctx, e2, 12u)) {
+                    wr32(ctx, e2 + 0x00u, 0u);
+                    wr8(ctx,  e2 + 0x05u, (uint8_t)g_sep.drop_tx);
+                    wr8(ctx,  e2 + 0x06u, (uint8_t)g_sep.drop_tz);
+                }
+            }
+
+            /* Arm smooth continuous partner glide & exact fpos commit */
+            memset(&g_sep_pending, 0, sizeof(g_sep_pending));
+            g_sep_pending.active       = true;
+            g_sep_pending.partner_unit = g_sep.partner_unit;
+            g_sep_pending.start_wx     = g_sep.lead_wx;
+            g_sep_pending.start_wz     = g_sep.lead_wz;
+            g_sep_pending.wx           = g_sep.drop_wx;
+            g_sep_pending.wz           = g_sep.drop_wz;
+            g_sep_pending.tx           = g_sep.drop_tx;
+            g_sep_pending.tz           = g_sep.drop_tz;
+
+            /* Disarm any stale prior walk trail so ProcSeparate's ProcMoveCommon never hijacks */
+            g_walk.armed     = false;
+            g_walk.animating = false;
+
+            fe5e_trace_json(
+                FE5E_CAT_MOVE, "separate_free_drop",
+                "\"lead\":\"0x%08X\",\"partner\":\"0x%08X\",\"lead_pos\":[%.2f,%.2f],\"drop\":[%.2f,%.2f],\"tile\":[%d,%d]",
+                g_sep.lead_unit, g_sep.partner_unit,
+                g_sep.lead_wx, g_sep.lead_wz,
+                g_sep.drop_wx, g_sep.drop_wz,
+                (int)g_sep.drop_tx, (int)g_sep.drop_tz
+            );
+
+            g_sep.active = false;
+            __orig_f_001FF178(ctx);
+            return;
+        }
+
+        /* Consume D-Pad/stick so vanilla f_001FF178 never snaps back to discrete grid entries */
+        ctx->r[15] = ctx->r[14];
+        return;
+    }
+    __orig_f_001FF178(ctx);
+}
+
+/* ============================================================================
  * Pillar 3 Slice 3.3 — Continuous Euclidean AI Planning, Pathing & Walk Hooks
  *   - fe5e_free_move_plan_ai_turn()          : Full continuous Euclidean Attack,
  *                                              Pursuit & BG3 Dash planner called
@@ -3964,11 +5120,12 @@ static bool fm_pick_free_logical_tile(
         return true;
     }
 
-    for (int rad = 1; rad <= 2; ++rad) {
+    for (int rad = 1; rad <= 6; ++rad) {
         float best_d2 = 1e9f;
         int bx = -1, bz = -1;
         for (int dz = -rad; dz <= rad; ++dz) {
             for (int dx = -rad; dx <= rad; ++dx) {
+                if (rad > 1 && dx > -rad && dx < rad && dz > -rad && dz < rad) continue;
                 int cx = pref_tx + dx;
                 int cz = pref_tz + dz;
                 if (cx < min_x || cx > max_x || cz < min_z || cz > max_z) continue;
@@ -3993,6 +5150,107 @@ static bool fm_pick_free_logical_tile(
 
     *out_tx = (int8_t)rd8(ctx, unit_ptr + 0x90u);
     *out_tz = (int8_t)rd8(ctx, unit_ptr + 0x91u);
+    return false;
+}
+
+/* Exported logical-tile picker at an arbitrary continuous world position (used when
+ * an Opportunity Attack knocks a moving unit Downed mid-walk so their logical tile
+ * and camera anchor snap right to where they actually fell!). */
+bool fe5e_free_move_pick_logical_tile_at(
+    Context *ctx,
+    uint32_t unit_ptr,
+    float wx,
+    float wz,
+    int8_t *out_tx,
+    int8_t *out_tz
+) {
+    uint32_t mi = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+    if (mi < 0x00100000u || unit_ptr < 0x00100000u) return false;
+    FmTerrainQueryCtx tq;
+    init_terrain_query_ctx(ctx, unit_ptr, &tq);
+    return fm_pick_free_logical_tile(ctx, mi, unit_ptr, &tq, wx, wz, out_tx, out_tz);
+}
+
+/* Exported safe drop-spot finder for BG3 Downed auto-Separate (and any forced unpair):
+ * checks MapInfo+0x52, MapInfo+0x452, ALL live UnitPool units (catching mid-attack enemies!),
+ * passable terrain for partner_u, and continuous body separation around lead_u. */
+bool fe5e_free_move_find_safe_drop_spot(
+    Context *ctx,
+    uint32_t lead_u,
+    uint32_t partner_u,
+    int8_t *out_tx,
+    int8_t *out_tz,
+    float *out_wx,
+    float *out_wz
+) {
+    uint32_t mi = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+    if (mi < 0x00100000u || lead_u < 0x00100000u || partner_u < 0x00100000u) return false;
+
+    int min_x = (int)rd8(ctx, mi + 0x4Eu);
+    int min_z = (int)rd8(ctx, mi + 0x4Fu);
+    int max_x = (int)rd8(ctx, mi + 0x50u) - 1;
+    int max_z = (int)rd8(ctx, mi + 0x51u) - 1;
+
+    float lwx = (float)(int8_t)rd8(ctx, lead_u + 0x90u) + 0.5f;
+    float lwz = (float)(int8_t)rd8(ctx, lead_u + 0x91u) + 0.5f;
+    fm_get_live_unit_pos(ctx, lead_u, &lwx, &lwz);
+    int base_tx = (int)floorf(lwx);
+    int base_tz = (int)floorf(lwz);
+
+    FmTerrainQueryCtx tq;
+    init_terrain_query_ctx(ctx, partner_u, &tq);
+
+    Fe5eMoveObstacle obs[128];
+    int n_obs = collect_live_obstacles(ctx, partner_u, 0u, obs, 128);
+
+    /* Three passes: prefer full body-disc clearance (0.70u), relax to 0.45u, then any unique tile */
+    static const float sep_passes[3] = { 0.70f, 0.45f, 0.0f };
+    for (int pass = 0; pass < 3; ++pass) {
+        float min_sep2 = sep_passes[pass] * sep_passes[pass];
+        for (int rad = 1; rad <= 8; ++rad) {
+            float best_d2 = 1e9f;
+            int bx = -1, bz = -1;
+            for (int dz = -rad; dz <= rad; ++dz) {
+                for (int dx = -rad; dx <= rad; ++dx) {
+                    if (rad > 1 && dx > -rad && dx < rad && dz > -rad && dz < rad) continue;
+                    int tx = base_tx + dx;
+                    int tz = base_tz + dz;
+                    if (tx < min_x || tx > max_x || tz < min_z || tz > max_z) continue;
+                    if (fm_query_terrain_cost(&tq, tx, tz) < 0.0f) continue;
+                    if (fm_tile_occupied_by_other(ctx, mi, partner_u, tx, tz)) continue;
+
+                    float cx = (float)tx + 0.5f;
+                    float cz = (float)tz + 0.5f;
+                    if (min_sep2 > 0.0f) {
+                        bool blocked = false;
+                        for (int oi = 0; oi < n_obs; ++oi) {
+                            float odx = cx - obs[oi].wx;
+                            float odz = cz - obs[oi].wz;
+                            if (odx * odx + odz * odz < min_sep2) {
+                                blocked = true;
+                                break;
+                            }
+                        }
+                        if (blocked) continue;
+                    }
+
+                    float d2 = (cx - lwx) * (cx - lwx) + (cz - lwz) * (cz - lwz);
+                    if (d2 < best_d2) {
+                        best_d2 = d2;
+                        bx = tx;
+                        bz = tz;
+                    }
+                }
+            }
+            if (bx >= 0) {
+                if (out_tx) *out_tx = (int8_t)bx;
+                if (out_tz) *out_tz = (int8_t)bz;
+                if (out_wx) *out_wx = (float)bx + 0.5f;
+                if (out_wz) *out_wz = (float)bz + 0.5f;
+                return true;
+            }
+        }
+    }
     return false;
 }
 
@@ -4078,7 +5336,7 @@ static float fm_unit_melee_threat_radius(Context *ctx, uint32_t u) {
     if (idata < 0x00100000u) return 0.0f;
     uint8_t wtype = rd8(ctx, idata + 0x18u);
     uint8_t min_r = rd8(ctx, idata + 0x23u);
-    if ((wtype == 0u || wtype == 1u || wtype == 2u || wtype == 6u || wtype == 7u) && min_r == 1u) {
+    if ((wtype == 0u || wtype == 1u || wtype == 2u || wtype == 6u || wtype == 7u || wtype == 8u) && min_r == 1u) {
         return FE5E_REACH_MELEE_STD;
     }
     return 0.0f;
@@ -4136,7 +5394,7 @@ bool fe5e_free_move_smooth_ai_mission_walk(
     float goal_wz = (float)goal_tz + 0.5f;
     float mov = fm_is_unit_immobile_boss(ctx, u)
               ? 0.0f
-              : (float)(int)fm_call_guest(ctx, 0x002CD408u, f_002CD408, u, 0u, 0u, 0u);
+              : (float)(int)fm_call_guest(ctx, 0x002CD408u, f_002CD408, u, 3u, 0u, 0u);
     if (mov < 0.1f) return false;
 
     FmTerrainQueryCtx tq;
@@ -4183,7 +5441,7 @@ static bool fm_unit_is_ranged_or_caster(Context *ctx, uint32_t u) {
             if (fm_call_guest(ctx, 0x002E6CC8u, f_002E6CC8, u, idata, 0u, 0u) != 0u) {
                 has_ranged_or_staff = true;
             }
-        } else if (wtype <= 2u || wtype == 6u || wtype == 7u) {
+        } else if (wtype <= 2u || wtype == 6u || wtype == 7u || wtype == 8u) {
             if (fm_call_guest(ctx, 0x002E6CC8u, f_002E6CC8, u, idata, 0u, 0u) != 0u) {
                 int min_r = (int)rd8(ctx, idata + 0x23u);
                 if (min_r <= 1) has_pure_melee = true;
@@ -4212,7 +5470,7 @@ static Fe5eAiPersonality fm_classify_unit_personality(Context *ctx, uint32_t u, 
             has_staff = true;
             continue;
         }
-        if (wtype > 7u) continue;
+        if (wtype > 8u) continue;
         if (fm_call_guest(ctx, 0x002E6CC8u, f_002E6CC8, u, idata, 0u, 0u) == 0u) continue;
         if (wtype == 3u)      has_bow   = true;
         else if (wtype == 4u) has_tome  = true;
@@ -4362,7 +5620,7 @@ bool fe5e_free_move_plan_ai_turn(
             /* Respect exact remaining Split Movement on 2nd Action / post-Dash / post-Disengage / Kite! */
             mov = fe5e_actions_get_remaining_mov_f(ctx, u);
         } else {
-            mov = (float)(int)fm_call_guest(ctx, 0x002CD408u, f_002CD408, u, 0u, 0u, 0u);
+            mov = (float)(int)fm_call_guest(ctx, 0x002CD408u, f_002CD408, u, 3u, 0u, 0u);
         }
     }
     if (mov < 0.0f) mov = 0.0f;
@@ -4412,7 +5670,7 @@ bool fe5e_free_move_plan_ai_turn(
         if (idata < 0x00100000u) continue;
         if (fm_call_guest(ctx, 0x002E6CC8u, f_002E6CC8, u, idata, 0u, 0u) == 0u) continue;
         uint8_t wtype = rd8(ctx, idata + 0x18u);
-        if (wtype == 5u || wtype > 7u) continue;
+        if (wtype == 5u || wtype > 8u) continue;
 
         int min_r = (int)rd8(ctx, idata + 0x23u);
         int max_r = (int)fm_call_guest(ctx, 0x002E6C94u, f_002E6C94, u, idata, 0u, 0u);
@@ -4432,6 +5690,7 @@ bool fe5e_free_move_plan_ai_turn(
     }
 
     /* Collect all live hostile targets at authoritative continuous coordinates + 5e matchup scores */
+    aictx.downed_ai_mode = cfg->downed_ai_mode;
     Fe5eWtMode wt_mode = (cfg->weapon_triangle_mode >= 0 && cfg->weapon_triangle_mode <= 2)
                        ? (Fe5eWtMode)cfg->weapon_triangle_mode : FE5E_WT_ADV_DIS;
     for (uint32_t tfac = 0u; tfac < 3u; ++tfac) {
@@ -4456,12 +5715,15 @@ bool fe5e_free_move_plan_ai_turn(
                 ent->wy                  = sample_map_height(ctx, twx, twz, true);
                 ent->hp                  = (int)thp;
                 ent->max_hp              = (int)fm_call_guest(ctx, 0x002F3AC0u, f_002F3AC0, t, 3u, 0u, 0u);
-                ent->melee_threat_radius = fm_unit_melee_threat_radius(ctx, t);
-                ent->has_reaction        = fe5e_reactions_unit_has_reaction(t);
+                bool t_downed            = fe5e_downed_is_downed(t);
+                ent->is_downed           = t_downed;
+                ent->melee_threat_radius = t_downed ? 0.0f : fm_unit_melee_threat_radius(ctx, t);
+                ent->has_reaction        = t_downed ? false : fe5e_reactions_unit_has_reaction(t);
                 ent->is_ranged_or_caster = fm_unit_is_ranged_or_caster(ctx, t);
 
                 Fe5eUnitSnapshot def_snap;
                 fm_build_ai_5e_snapshot(ctx, t, -1, &def_snap);
+                def_snap.is_downed = t_downed;
                 ent->ac = (int)fe5e_compute_effective_ac(
                     (aictx.num_weapons > 0) ? &atk_snaps[0] : &def_snap, &def_snap
                 );
@@ -4866,7 +6128,7 @@ static void emit_3d_poly_counted_fm(Context *ctx, const float *px, const float *
     if (nv < 3) return;
     float py[6];
     for (int i = 0; i < nv; ++i) {
-        py[i] = sample_map_height(ctx, px[i], pz[i], true) + y_bias;
+        py[i] = sample_overlay_ground_height(ctx, px[i], pz[i]) + y_bias;
     }
     if (nv == 3) {
         emit_3d_quad_fm(
@@ -4938,17 +6200,16 @@ static void emit_marching_border_seg(
     float ox1 = clampf_fm(bx + nx * border_out, min_x, max_x);
     float oz1 = clampf_fm(bz + nz * border_out, min_z, max_z);
 
-    float iy0 = sample_map_height(ctx, ix0, iz0, true) + y_bias;
-    float iy1 = sample_map_height(ctx, ix1, iz1, true) + y_bias;
-    float oy0 = sample_map_height(ctx, ox0, oz0, true) + y_bias;
-    float oy1 = sample_map_height(ctx, ox1, oz1, true) + y_bias;
+    /* Sample inside walkable floor height for both edges of the narrow ribbon so it never tilts up wall faces */
+    float y0 = sample_overlay_ground_height(ctx, ix0, iz0) + y_bias;
+    float y1 = sample_overlay_ground_height(ctx, ix1, iz1) + y_bias;
 
     emit_3d_quad_fm(
         ctx,
-        ix0, iy0, iz0,
-        ix1, iy1, iz1,
-        ox0, oy0, oz0,
-        ox1, oy1, oz1,
+        ix0, y0, iz0,
+        ix1, y1, iz1,
+        ox0, y0, oz0,
+        ox1, y1, oz1,
         border_rgba, border_rgba, border_rgba, border_rgba
     );
     if (quad_count) (*quad_count)++;
@@ -5017,7 +6278,7 @@ static void draw_danger_field_sdf(
             float z = oz + ((float)iz + 0.5f) * st;
             for (int ix = c_x0; ix <= c_x1 + 1; ++ix) {
                 float x = ox + ((float)ix + 0.5f) * st;
-                s_hy[iz][ix] = sample_map_height(ctx, x, z, true);
+                s_hy[iz][ix] = sample_overlay_ground_height(ctx, x, z);
             }
         }
     }
@@ -5269,12 +6530,16 @@ void fe5e_free_move_pre_map_render(Context *ctx) {
      *    ALWAYS in Free Movement mode (outside Battle Prep!) — eliminates blue/red hover grids,
      *    green Pair-Up/Trade/Heal squares, and red Attack target squares completely! */
     if (fm_is_free_cursor_active(ctx)) {
-        if (fm_is_in_idle_browse(ctx)) {
+        if (fm_is_in_idle_browse(ctx) && !g_ghost.active) {
             uint32_t cursor = rd32(ctx, mi + 0x18u);
             if (cursor >= 0x00100000u) {
                 float cx = rdf32(ctx, cursor + 0x04u);
                 float cz = rdf32(ctx, cursor + 0x08u);
-                g_render_restore.hovered_unit = fm_find_unit_at_cursor(ctx, cx, cz, FE5E_CURSOR_HOVER_RADIUS);
+                uint32_t hov = fm_find_unit_at_cursor(ctx, cx, cz, FE5E_CURSOR_HOVER_RADIUS);
+                g_render_restore.hovered_unit = hov;
+                /* Align cursor+0x14/0x18 & MapInfo+0x52 cell for __orig_f_001C3850 so Awakening's
+                 * Top-Right Quick-Info Card (f_0041A2E4) ALWAYS shows the exact continuous-hovered unit! */
+                fm_cursor_grid_swap_begin(ctx, &g_render_restore.quick_info_swap, mi, cursor, hov);
             }
         }
         uint32_t range_obj = rd32(ctx, map_render + 0x0Cu);
@@ -5293,7 +6558,422 @@ void fe5e_free_move_pre_map_render(Context *ctx) {
     }
 }
 
+/* ============================================================================
+ * BG3 Item Throwing: Live 3D Map Aiming, Parabolic Arc, Bottle Flight & Splash
+ * ============================================================================ */
+extern void fe5e_actions_on_throw_impact(
+    Context *ctx, uint32_t actor_u, int inv_slot, const Fe5eThrowItemInfo *info, float tx, float tz
+);
+
+typedef enum Fe5eThrowUiPhase {
+    FE5E_THROW_UI_NONE   = 0,
+    FE5E_THROW_UI_AIM    = 1,
+    FE5E_THROW_UI_FLIGHT = 2,
+    FE5E_THROW_UI_SPLASH = 3
+} Fe5eThrowUiPhase;
+
+typedef struct Fe5eThrowUiState {
+    Fe5eThrowUiPhase  phase;
+    uint32_t          actor_u;
+    int               inv_slot;
+    Fe5eThrowItemInfo info;
+    float             orig_x;
+    float             orig_z;
+    float             aim_x;
+    float             aim_z;
+    float             range_u;
+    int64_t           last_tick_ms;
+    int64_t           ignore_btn_until_ms;
+    int64_t           phase_start_ms;
+    int               in_splash_count;
+    int               in_splash_downed;
+} Fe5eThrowUiState;
+
+static Fe5eThrowUiState g_throw_ui;
+
+void fe5e_throw_ui_reset(void) {
+    memset(&g_throw_ui, 0, sizeof(g_throw_ui));
+}
+
+static void throw_ui_count_splash_allies(Context *ctx, float tx, float tz, int *out_cnt, int *out_downed) {
+    int cnt = 0, dwn = 0;
+    uint32_t pool_base = rd32(ctx, FE_UNIT_POOL_PTR_ADDR);
+    if (pool_base >= 0x00100000u) {
+        const float r  = FE5E_THROW_SPLASH_RADIUS + 0.15f;
+        const float r2 = r * r;
+        static const uint32_t facs[2] = { 0u, 2u };
+        for (int fi = 0; fi < 2; ++fi) {
+            uint32_t ally = rd32(ctx, pool_base + facs[fi] * 0x0Cu);
+            int guard = 0;
+            while (ally >= 0x00100000u && guard++ < 128) {
+                uint32_t fl = rd32(ctx, ally + 0x94u);
+                bool downed = fe5e_downed_is_downed(ally);
+                bool on_map = ((fl & (0xC0u | 0x20u | 0x04u)) == 0u) && (rd8(ctx, ally + 0x8Fu) > 0u || downed);
+                if (on_map && (g_throw_ui.info.kind == FE5E_THROW_POTION || !downed)) {
+                    float ux = (float)(int8_t)rd8(ctx, ally + 0x90u) + 0.5f;
+                    float uz = (float)(int8_t)rd8(ctx, ally + 0x91u) + 0.5f;
+                    fe5e_free_move_get_unit_world_pos(ctx, ally, &ux, &uz);
+                    float dx = ux - tx, dz = uz - tz;
+                    if (dx * dx + dz * dz <= r2) {
+                        cnt++;
+                        if (downed) dwn++;
+                    }
+                }
+                ally = rd32(ctx, ally + 0x0Cu);
+            }
+        }
+    }
+    if (out_cnt) *out_cnt = cnt;
+    if (out_downed) *out_downed = dwn;
+}
+
+void fe5e_throw_ui_begin_aim(
+    Context *ctx, uint32_t actor_u, int inv_slot, const Fe5eThrowItemInfo *info, float range_u
+) {
+    if (!ctx || !info || actor_u < 0x00100000u) return;
+    memset(&g_throw_ui, 0, sizeof(g_throw_ui));
+    g_throw_ui.phase    = FE5E_THROW_UI_AIM;
+    g_throw_ui.actor_u  = actor_u;
+    g_throw_ui.inv_slot = inv_slot;
+    g_throw_ui.info     = *info;
+    g_throw_ui.range_u  = (range_u >= FE5E_THROW_MIN_RANGE) ? range_u : FE5E_THROW_MIN_RANGE;
+
+    float ax = (float)(int8_t)rd8(ctx, actor_u + 0x90u) + 0.5f;
+    float az = (float)(int8_t)rd8(ctx, actor_u + 0x91u) + 0.5f;
+    fe5e_free_move_get_unit_world_pos(ctx, actor_u, &ax, &az);
+    g_throw_ui.orig_x = ax;
+    g_throw_ui.orig_z = az;
+
+    /* Smart initial aim: prioritize Downed ally -> injured ally -> nearest ally in throw range */
+    float best_x = ax, best_z = az;
+    int   best_pri = -1;
+    float best_d2  = 1e9f;
+    uint32_t pool_base = rd32(ctx, FE_UNIT_POOL_PTR_ADDR);
+    float r2_lim = g_throw_ui.range_u * g_throw_ui.range_u;
+    if (pool_base >= 0x00100000u) {
+        static const uint32_t facs[2] = { 0u, 2u };
+        for (int fi = 0; fi < 2; ++fi) {
+            uint32_t ally = rd32(ctx, pool_base + facs[fi] * 0x0Cu);
+            int guard = 0;
+            while (ally >= 0x00100000u && guard++ < 128) {
+                uint32_t fl = rd32(ctx, ally + 0x94u);
+                bool downed = fe5e_downed_is_downed(ally);
+                bool on_map = ((fl & (0xC0u | 0x20u | 0x04u)) == 0u) && (rd8(ctx, ally + 0x8Fu) > 0u || downed);
+                if (on_map && (info->kind == FE5E_THROW_POTION || !downed)) {
+                    float ux = (float)(int8_t)rd8(ctx, ally + 0x90u) + 0.5f;
+                    float uz = (float)(int8_t)rd8(ctx, ally + 0x91u) + 0.5f;
+                    fe5e_free_move_get_unit_world_pos(ctx, ally, &ux, &uz);
+                    float dx = ux - ax, dz = uz - az;
+                    float d2 = dx * dx + dz * dz;
+                    if (d2 <= r2_lim) {
+                        int pri = (ally == actor_u) ? 0 : 1;
+                        if (info->kind == FE5E_THROW_POTION && downed) {
+                            pri = 3;
+                        } else if (info->kind == FE5E_THROW_POTION && ally != actor_u) {
+                            pri = 2;
+                        }
+                        if (pri > best_pri || (pri == best_pri && d2 < best_d2)) {
+                            best_pri = pri;
+                            best_d2  = d2;
+                            best_x   = ux;
+                            best_z   = uz;
+                        }
+                    }
+                }
+                ally = rd32(ctx, ally + 0x0Cu);
+            }
+        }
+    }
+
+    float min_x, min_z, max_x, max_z;
+    get_map_playable_bounds(ctx, &min_x, &min_z, &max_x, &max_z);
+    g_throw_ui.aim_x = clampf_fm(best_x, min_x, max_x);
+    g_throw_ui.aim_z = clampf_fm(best_z, min_z, max_z);
+
+    int64_t now = fm_now_ms();
+    g_throw_ui.last_tick_ms        = now;
+    g_throw_ui.ignore_btn_until_ms = now + 180LL;
+    g_throw_ui.phase_start_ms      = now;
+    throw_ui_count_splash_allies(ctx, g_throw_ui.aim_x, g_throw_ui.aim_z,
+                                 &g_throw_ui.in_splash_count, &g_throw_ui.in_splash_downed);
+}
+
+int fe5e_throw_ui_tick_idle(Context *ctx, uint32_t human_ptr) {
+    (void)human_ptr;
+    if (g_throw_ui.phase == FE5E_THROW_UI_NONE) return 0;
+
+    int64_t now = fm_now_ms();
+    if (g_throw_ui.phase == FE5E_THROW_UI_SPLASH) {
+        if (now - g_throw_ui.phase_start_ms >= 380LL) {
+            g_throw_ui.phase = FE5E_THROW_UI_NONE;
+        }
+        return 0; /* Non-blocking afterglow */
+    }
+
+    if (g_throw_ui.phase == FE5E_THROW_UI_FLIGHT) {
+        float t = (float)(now - g_throw_ui.phase_start_ms) / 280.0f;
+        if (t >= 1.0f) {
+            fe5e_actions_on_throw_impact(
+                ctx,
+                g_throw_ui.actor_u,
+                g_throw_ui.inv_slot,
+                &g_throw_ui.info,
+                g_throw_ui.aim_x,
+                g_throw_ui.aim_z
+            );
+            g_throw_ui.phase          = FE5E_THROW_UI_SPLASH;
+            g_throw_ui.phase_start_ms = now;
+            return 0;
+        }
+        return 1;
+    }
+
+    /* FE5E_THROW_UI_AIM: smooth camera-relative analog/D-pad steering clamped to throw range */
+    float dt = (g_throw_ui.last_tick_ms > 0)
+             ? (float)(now - g_throw_ui.last_tick_ms) * 0.001f
+             : (1.0f / 60.0f);
+    if (dt < 0.001f) dt = 0.001f;
+    if (dt > 0.050f) dt = 0.050f;
+    g_throw_ui.last_tick_ms = now;
+
+    uint32_t pad = rd32(ctx, FE_INPUT_PAD_PTR_ADDR);
+    float lx = 0.0f, ly = 0.0f;
+    uint32_t just_pressed = 0u;
+    if (pad >= 0x00100000u) {
+        lx = rdf32(ctx, pad + 0x00u);
+        ly = rdf32(ctx, pad + 0x04u);
+        uint32_t held = rd32(ctx, pad + 0x08u);
+        just_pressed  = rd32(ctx, pad + 0x10u);
+        if (fabsf(lx) < 0.08f && fabsf(ly) < 0.08f && (held & 0xF0u) != 0u) {
+            if (held & 0x10u) lx += 1.0f;
+            if (held & 0x20u) lx -= 1.0f;
+            if (held & 0x40u) ly += 1.0f;
+            if (held & 0x80u) ly -= 1.0f;
+        }
+    }
+
+    float rlx = 0.0f, rly = 0.0f;
+    fe5e_cam_rotate_stick(lx, ly, fe5e_camera_get_yaw_deg(), &rlx, &rly);
+    float spd = 6.2f;
+    float nx = g_throw_ui.aim_x + rlx * spd * dt;
+    float nz = g_throw_ui.aim_z - rly * spd * dt;
+
+    /* Clamp within thrower's circular range & playable map bounds */
+    float dx = nx - g_throw_ui.orig_x;
+    float dz = nz - g_throw_ui.orig_z;
+    float dist = sqrtf(dx * dx + dz * dz);
+    if (dist > g_throw_ui.range_u && dist > 1e-4f) {
+        float sc = g_throw_ui.range_u / dist;
+        nx = g_throw_ui.orig_x + dx * sc;
+        nz = g_throw_ui.orig_z + dz * sc;
+    }
+    float min_x, min_z, max_x, max_z;
+    get_map_playable_bounds(ctx, &min_x, &min_z, &max_x, &max_z);
+    g_throw_ui.aim_x = clampf_fm(nx, min_x, max_x);
+    g_throw_ui.aim_z = clampf_fm(nz, min_z, max_z);
+
+    /* Keep camera & MapCursor synced to the Throw landing reticle */
+    uint32_t mi = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+    if (mi >= 0x00100000u) {
+        uint32_t cam = rd32(ctx, mi + 0x14u);
+        if (cam >= 0x00100000u) {
+            fm_call_guest_vfp(
+                ctx, 0x002CC4A8u, NULL, cam, 0u, 0u, 0u,
+                g_throw_ui.aim_x, g_throw_ui.aim_z, NULL, NULL, NULL
+            );
+        }
+        uint32_t cursor = rd32(ctx, mi + 0x18u);
+        if (cursor >= 0x00100000u && fm_writable(ctx, cursor, 0x40u)) {
+            wrf32(ctx, cursor + 0x04u, g_throw_ui.aim_x);
+            wrf32(ctx, cursor + 0x08u, g_throw_ui.aim_z);
+            wrf32(ctx, cursor + 0x0Cu, g_throw_ui.aim_x);
+            wrf32(ctx, cursor + 0x10u, g_throw_ui.aim_z);
+            wrf32(ctx, cursor + 0x14u, g_throw_ui.aim_x);
+            wrf32(ctx, cursor + 0x18u, g_throw_ui.aim_z);
+        }
+    }
+
+    throw_ui_count_splash_allies(ctx, g_throw_ui.aim_x, g_throw_ui.aim_z,
+                                 &g_throw_ui.in_splash_count, &g_throw_ui.in_splash_downed);
+
+    if (now >= g_throw_ui.ignore_btn_until_ms) {
+        if ((just_pressed & 0x02u) != 0u) { /* B -> Cancel back to Action -> Throw */
+            if (pad >= 0x00100000u && fm_writable(ctx, pad + 0x10u, 4u)) {
+                wr32(ctx, pad + 0x10u, just_pressed & ~0x02u);
+            }
+            g_throw_ui.phase = FE5E_THROW_UI_NONE;
+            return 2;
+        }
+        if ((just_pressed & 0x01u) != 0u) { /* A -> Launch parabolic bottle flight! */
+            if (pad >= 0x00100000u && fm_writable(ctx, pad + 0x10u, 4u)) {
+                wr32(ctx, pad + 0x10u, just_pressed & ~0x01u);
+            }
+            g_throw_ui.phase          = FE5E_THROW_UI_FLIGHT;
+            g_throw_ui.phase_start_ms = now;
+            return 1;
+        }
+    }
+    return 1;
+}
+
+bool fe5e_throw_ui_get_hud_banner(char *out_l1, size_t n1, char *out_l2, size_t n2, uint32_t *out_rgba) {
+    if (g_throw_ui.phase != FE5E_THROW_UI_AIM) return false;
+    const Fe5eThrowItemInfo *ti = &g_throw_ui.info;
+    if (ti->kind == FE5E_THROW_POTION) {
+        if (g_throw_ui.in_splash_downed > 0) {
+            snprintf(out_l1, n1, "THROW %s x%u -> %ud%u+%d Heal (%d ally, %d REVIVE!)",
+                     ti->short_name, (unsigned)ti->uses,
+                     (unsigned)ti->dice_count, (unsigned)ti->dice_sides, (int)ti->flat_bonus,
+                     g_throw_ui.in_splash_count, g_throw_ui.in_splash_downed);
+        } else {
+            snprintf(out_l1, n1, "THROW %s x%u -> %ud%u+%d Splash (%d in area)",
+                     ti->short_name, (unsigned)ti->uses,
+                     (unsigned)ti->dice_count, (unsigned)ti->dice_sides, (int)ti->flat_bonus,
+                     g_throw_ui.in_splash_count);
+        }
+        if (out_rgba) *out_rgba = rgba_u32(0x58, 0xFF, 0xA8, 0xFF);
+    } else {
+        snprintf(out_l1, n1, "THROW %s -> +%d %s Splash (%d in area)",
+                 ti->short_name, (int)ti->tonic_bonus, ti->stat_abbr, g_throw_ui.in_splash_count);
+        if (out_rgba) *out_rgba = rgba_u32(0xFF, 0xDC, 0x62, 0xFF);
+    }
+    snprintf(out_l2, n2, "[Stick] Aim   [A] Throw   [B] Cancel");
+    return true;
+}
+
+static void draw_3d_throw_parabola(
+    Context *ctx,
+    float x0, float y0, float z0,
+    float x1, float y1, float z1,
+    float apex_h,
+    float t_start, float t_end,
+    float half_w,
+    uint32_t col
+) {
+    const int steps = 20;
+    float dx = x1 - x0, dz = z1 - z0;
+    float len = sqrtf(dx * dx + dz * dz);
+    float px = (len > 1e-4f) ? (-dz / len) * half_w : half_w;
+    float pz = (len > 1e-4f) ? ( dx / len) * half_w : 0.0f;
+
+    for (int i = 0; i < steps; ++i) {
+        float u0 = t_start + (t_end - t_start) * ((float)i / (float)steps);
+        float u1 = t_start + (t_end - t_start) * ((float)(i + 1) / (float)steps);
+        float ax0 = x0 + dx * u0, az0 = z0 + dz * u0;
+        float ay0 = y0 + (y1 - y0) * u0 + 4.0f * apex_h * u0 * (1.0f - u0);
+        float ax1 = x0 + dx * u1, az1 = z0 + dz * u1;
+        float ay1 = y0 + (y1 - y0) * u1 + 4.0f * apex_h * u1 * (1.0f - u1);
+
+        /* Crossed horizontal + vertical ribbon strips so arc stays crisp at every 360° camera angle */
+        emit_3d_quad_fm(ctx,
+            ax0 - px, ay0, az0 - pz,  ax0 + px, ay0, az0 + pz,
+            ax1 - px, ay1, az1 - pz,  ax1 + px, ay1, az1 + pz,
+            col, col, col, col);
+        emit_3d_quad_fm(ctx,
+            ax0, ay0 - half_w, az0,   ax0, ay0 + half_w, az0,
+            ax1, ay1 - half_w, az1,   ax1, ay1 + half_w, az1,
+            col, col, col, col);
+    }
+}
+
+static void draw_3d_throw_overlay(Context *ctx) {
+    if (g_throw_ui.phase == FE5E_THROW_UI_NONE) return;
+    int64_t now = fm_now_ms();
+    bool is_pot = (g_throw_ui.info.kind == FE5E_THROW_POTION);
+    float pulse = 0.5f + 0.5f * sinf((float)(now % 60000LL) * 0.009f);
+
+    float ox = g_throw_ui.orig_x, oz = g_throw_ui.orig_z;
+    float tx = g_throw_ui.aim_x,  tz = g_throw_ui.aim_z;
+    float oy = sample_overlay_ground_height(ctx, ox, oz) + 0.72f;
+    float ty = sample_overlay_ground_height(ctx, tx, tz) + 0.08f;
+    float dist = sqrtf((tx - ox) * (tx - ox) + (tz - oz) * (tz - oz));
+    float apex = 1.25f + 0.16f * dist;
+
+    if (g_throw_ui.phase == FE5E_THROW_UI_AIM) {
+        /* 1. Outer throw range ring around thrower */
+        uint32_t rng_ring = is_pot ? rgba_u32(0x48, 0xE8, 0xA8, 0x88) : rgba_u32(0xFF, 0xCA, 0x48, 0x88);
+        uint32_t rng_fill = is_pot ? rgba_u32(0x30, 0xD8, 0x90, 0x0C) : rgba_u32(0xFF, 0xBE, 0x38, 0x0C);
+        draw_3d_ground_ring(ctx, ox, oz, g_throw_ui.range_u - 0.055f, g_throw_ui.range_u + 0.025f, 0.044f, 44, rng_ring, rng_fill);
+
+        /* 2. Splash impact circle + center pip */
+        uint8_t sa = (uint8_t)(0xBC + (int)(pulse * 0x34));
+        uint32_t spl_ring = is_pot ? rgba_u32(0x48, 0xFF, 0x98, sa) : rgba_u32(0xFF, 0xD8, 0x4C, sa);
+        uint32_t spl_fill = is_pot ? rgba_u32(0x30, 0xF0, 0x80, 0x30) : rgba_u32(0xFF, 0xC8, 0x38, 0x2E);
+        draw_3d_ground_ring(ctx, tx, tz, FE5E_THROW_SPLASH_RADIUS - 0.065f, FE5E_THROW_SPLASH_RADIUS + 0.025f, 0.062f, 36, spl_ring, spl_fill);
+        draw_3d_ground_ring(ctx, tx, tz, 0.06f, 0.14f, 0.072f, 16, spl_ring, spl_ring);
+
+        /* 3. Curved 3D parabolic arc from thrower to landing point */
+        uint32_t arc_col = is_pot ? rgba_u32(0x70, 0xFF, 0xBC, 0xCC) : rgba_u32(0xFF, 0xE2, 0x70, 0xCC);
+        draw_3d_throw_parabola(ctx, ox, oy, oz, tx, ty, tz, apex, 0.0f, 1.0f, 0.042f, arc_col);
+
+        /* 4. Pulsing highlight rings under every ally currently inside the splash circle */
+        uint32_t pool_base = rd32(ctx, FE_UNIT_POOL_PTR_ADDR);
+        if (pool_base >= 0x00100000u) {
+            const float r  = FE5E_THROW_SPLASH_RADIUS + 0.15f;
+            const float r2 = r * r;
+            static const uint32_t facs[2] = { 0u, 2u };
+            for (int fi = 0; fi < 2; ++fi) {
+                uint32_t ally = rd32(ctx, pool_base + facs[fi] * 0x0Cu);
+                int guard = 0;
+                while (ally >= 0x00100000u && guard++ < 128) {
+                    uint32_t fl = rd32(ctx, ally + 0x94u);
+                    bool downed = fe5e_downed_is_downed(ally);
+                    bool on_map = ((fl & (0xC0u | 0x20u | 0x04u)) == 0u) && (rd8(ctx, ally + 0x8Fu) > 0u || downed);
+                    if (on_map && (is_pot || !downed)) {
+                        float ux = (float)(int8_t)rd8(ctx, ally + 0x90u) + 0.5f;
+                        float uz = (float)(int8_t)rd8(ctx, ally + 0x91u) + 0.5f;
+                        fe5e_free_move_get_unit_world_pos(ctx, ally, &ux, &uz);
+                        float ddx = ux - tx, ddz = uz - tz;
+                        if (ddx * ddx + ddz * ddz <= r2) {
+                            uint32_t hr = downed ? rgba_u32(0x60, 0xFF, 0xFF, 0xF0) : spl_ring;
+                            uint32_t hf = downed ? rgba_u32(0x40, 0xFF, 0xD8, 0x44) : spl_fill;
+                            draw_3d_ground_ring(ctx, ux, uz, 0.36f + 0.02f * pulse, 0.45f + 0.02f * pulse, 0.075f, 24, hr, hf);
+                        }
+                    }
+                    ally = rd32(ctx, ally + 0x0Cu);
+                }
+            }
+        }
+    } else if (g_throw_ui.phase == FE5E_THROW_UI_FLIGHT) {
+        float t = (float)(now - g_throw_ui.phase_start_ms) / 280.0f;
+        if (t < 0.0f) t = 0.0f;
+        if (t > 1.0f) t = 1.0f;
+        float t0 = (t > 0.28f) ? (t - 0.28f) : 0.0f;
+
+        uint32_t trail_col = is_pot ? rgba_u32(0x68, 0xFF, 0xB8, 0xC8) : rgba_u32(0xFF, 0xE0, 0x68, 0xC8);
+        draw_3d_throw_parabola(ctx, ox, oy, oz, tx, ty, tz, apex, t0, t, 0.048f, trail_col);
+
+        /* Glowing 3D bottle orb at current parabola position */
+        float bx = ox + (tx - ox) * t;
+        float bz = oz + (tz - oz) * t;
+        float by = oy + (ty - oy) * t + 4.0f * apex * t * (1.0f - t);
+        float s  = 0.16f;
+        uint32_t orb_c = is_pot ? rgba_u32(0x88, 0xFF, 0xCC, 0xFF) : rgba_u32(0xFF, 0xEE, 0x88, 0xFF);
+        emit_3d_quad_fm(ctx, bx - s, by, bz,  bx, by + s, bz,  bx, by - s, bz,  bx + s, by, bz, orb_c, orb_c, orb_c, orb_c);
+        emit_3d_quad_fm(ctx, bx, by, bz - s,  bx, by + s, bz,  bx, by - s, bz,  bx, by, bz + s, orb_c, orb_c, orb_c, orb_c);
+
+        uint32_t spl_ring = is_pot ? rgba_u32(0x48, 0xFF, 0x98, 0x70) : rgba_u32(0xFF, 0xD8, 0x4C, 0x70);
+        draw_3d_ground_ring(ctx, tx, tz, FE5E_THROW_SPLASH_RADIUS - 0.05f, FE5E_THROW_SPLASH_RADIUS + 0.02f, 0.060f, 32, spl_ring, 0u);
+    } else if (g_throw_ui.phase == FE5E_THROW_UI_SPLASH) {
+        float u = (float)(now - g_throw_ui.phase_start_ms) / 380.0f;
+        if (u >= 1.0f) {
+            g_throw_ui.phase = FE5E_THROW_UI_NONE;
+            return;
+        }
+        float inv = 1.0f - u;
+        float r_cur = 0.25f + (FE5E_THROW_SPLASH_RADIUS + 0.30f) * (1.0f - inv * inv);
+        uint8_t ra = (uint8_t)(235.0f * inv);
+        uint8_t fa = (uint8_t)(72.0f * inv * inv);
+        uint32_t ring_c = is_pot ? rgba_u32(0x64, 0xFF, 0xB8, ra) : rgba_u32(0xFF, 0xE2, 0x6C, ra);
+        uint32_t fill_c = is_pot ? rgba_u32(0x40, 0xFF, 0x98, fa) : rgba_u32(0xFF, 0xCC, 0x44, fa);
+        draw_3d_ground_ring(ctx, tx, tz, (r_cur > 0.14f) ? (r_cur - 0.14f) : 0.02f, r_cur, 0.068f, 36, ring_c, fill_c);
+    }
+}
+
 void fe5e_free_move_post_map_render(Context *ctx) {
+    /* Restore Quick-Info Card cursor/grid swap FIRST before reading cursor or rendering 3D overlays! */
+    fm_cursor_grid_swap_end(ctx, &g_render_restore.quick_info_swap);
+
     bool global_on  = g_render_restore.global_danger_on;
     bool marked_on  = g_render_restore.marked_danger_on;
     uint32_t hov_u  = g_render_restore.hovered_unit;
@@ -5315,13 +6995,27 @@ void fe5e_free_move_post_map_render(Context *ctx) {
     memset(&g_render_restore, 0, sizeof(g_render_restore));
 
     const Fe5eDebugConfig *cfg = fe5e_debug_get();
-    if (!cfg || !cfg->enable_free_movement) return;
+    if (!cfg || (!cfg->enable_free_movement && g_throw_ui.phase == FE5E_THROW_UI_NONE)) return;
 
     uint32_t mi        = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
     uint32_t pool_base = rd32(ctx, FE_UNIT_POOL_PTR_ADDR);
     uint32_t g2d       = rd32(ctx, FE_TOP2D_TARGET_GLOBAL);
     uint32_t white_tex = (g2d >= 0x00100000u) ? rd32(ctx, g2d + 0x1Cu) : 0u;
     if (mi < 0x00100000u || pool_base < 0x00100000u || white_tex < 0x00100000u) return;
+
+    if (!cfg->enable_free_movement && g_throw_ui.phase != FE5E_THROW_UI_NONE) {
+        fm_call_guest(ctx, 0x002F50E4u, f_002F50E4, 0u, 0u, 0u, 0u);
+        fm_call_guest(ctx, 0x002F501Cu, f_002F501C, 0u, 0u, 0u, 0u);
+        fm_call_guest(ctx, 0x002F4FF0u, f_002F4FF0, 0u, 0u, 0u, 0u);
+        fm_call_guest(ctx, 0x002F4FB0u, f_002F4FB0, 0u, 0u, 0u, 0u);
+        fm_call_guest(ctx, 0x002F4FC8u, f_002F4FC8, 0u, 0u, 0u, 0u);
+        fm_call_guest(ctx, 0x002F4F84u, f_002F4F84, 1u, 0u, 0u, 0u);
+        fm_call_guest(ctx, 0x002F4F9Cu, f_002F4F9C, white_tex, 0u, 0u, 0u);
+        fm_call_guest(ctx, 0x002F4F4Cu, f_002F4F4C, 0u, 0u, 0u, 0u);
+        draw_3d_throw_overlay(ctx);
+        fm_call_guest(ctx, 0x002F4E70u, f_002F4E70, 0u, 0u, 0u, 0u);
+        return;
+    }
 
     /* Active phase & MapMind busy flags */
     uint32_t ms         = rd32(ctx, FE_MAP_STATUS_PTR_ADDR);
@@ -5348,13 +7042,23 @@ void fe5e_free_move_post_map_render(Context *ctx) {
         }
     }
 
+    /* Expire Free-Placement Separate state ONLY if f_001FF178 actually stopped ticking
+     * (never clear on transient !draw_target_rings / mt_sel frames, which would re-init
+     * the drop reticle back to the default upper-right angle every single frame!). */
+    if (g_sep.active) {
+        uint32_t cur_f = rd32(ctx, FE_FRAME_COUNTER_ADDR);
+        if ((cur_f - g_sep.last_frame) > 3u) {
+            g_sep.active = false;
+        }
+    }
+
     /* Check whether we should draw our 3D Free Circular Cursor:
      * NEVER draw during Enemy/Ally AI Phase (active_fac != 0) or while MapSeqTargetSelect
-     * is already drawing pulsing unit target reticles (eliminates stray tile-snapped cursor!). */
+     * is already drawing pulsing unit target reticles or the Separate placement ring! */
     bool draw_circle_cursor = false;
     float cur_x = 0.0f, cur_z = 0.0f;
     if (fm_is_free_cursor_active(ctx) && active_fac == 0u && !g_ghost.active &&
-        !draw_target_rings && cursor >= 0x00100000u && (cflags & 0x03u) != 0u) {
+        !draw_target_rings && !g_sep.active && cursor >= 0x00100000u && (cflags & 0x03u) != 0u) {
         draw_circle_cursor = true;
         cur_x = rdf32(ctx, cursor + 0x04u);
         cur_z = rdf32(ctx, cursor + 0x08u);
@@ -5445,7 +7149,7 @@ void fe5e_free_move_post_map_render(Context *ctx) {
             }
             int mov = fm_is_unit_immobile_boss(ctx, u)
                     ? 0
-                    : (int)fm_call_guest(ctx, 0x002CD408u, f_002CD408, u, 0u, 0u, 0u);
+                    : (int)fm_call_guest(ctx, 0x002CD408u, f_002CD408, u, 3u, 0u, 0u);
             if (mov < 0) mov = 0;
 
             int8_t tx = (int8_t)rd8(ctx, u + 0x90u);
@@ -5482,9 +7186,15 @@ void fe5e_free_move_post_map_render(Context *ctx) {
                             fm_prep_can_place_at(ctx, g_prep_pick_unit, cur_x, cur_z, prep_slots, n_prep_slots);
     }
 
+    bool draw_throw  = (g_throw_ui.phase != FE5E_THROW_UI_NONE);
+    if (g_throw_ui.phase == FE5E_THROW_UI_AIM || g_throw_ui.phase == FE5E_THROW_UI_FLIGHT) {
+        draw_circle_cursor = false;
+        hov_ally = 0u;
+    }
     bool draw_danger = (n_all > 0) && (global_on || marked_on || any_marked || hov_enemy != 0u);
-    if (!draw_danger && !draw_circle_cursor && !draw_target_rings &&
-        hov_ally == 0u && standing_atk_u == 0u && ai_target_u == 0u && n_prep_slots == 0) {
+    if (!draw_danger && !draw_circle_cursor && !draw_target_rings && !g_sep.active &&
+        hov_ally == 0u && standing_atk_u == 0u && ai_target_u == 0u && n_prep_slots == 0 &&
+        !draw_throw) {
         return;
     }
 
@@ -5516,7 +7226,7 @@ void fe5e_free_move_post_map_render(Context *ctx) {
             );
             /* Preview carried unit's Movement + Attack/Heal reach live from cursor! */
             if (draw_circle_cursor && g_prep_drop_valid) {
-                float mr = (float)(int)fm_call_guest(ctx, 0x002CD408u, f_002CD408, g_prep_pick_unit, 0u, 0u, 0u);
+                float mr = (float)(int)fm_call_guest(ctx, 0x002CD408u, f_002CD408, g_prep_pick_unit, 3u, 0u, 0u);
                 if (mr > 0.25f) {
                     draw_3d_ground_ring(
                         ctx, cur_x, cur_z, mr - 0.05f, mr + 0.02f, 0.044f, 44,
@@ -5574,7 +7284,7 @@ void fe5e_free_move_post_map_render(Context *ctx) {
                     dg_obs[n_dg_obs].unit_ptr   = bu;
                     dg_obs[n_dg_obs].wx         = bwx;
                     dg_obs[n_dg_obs].wz         = bwz;
-                    dg_obs[n_dg_obs].is_hostile = (fac != 1u);
+                    dg_obs[n_dg_obs].is_hostile = (fac != 1u) && !fe5e_downed_is_downed(bu);
                     n_dg_obs++;
                 }
                 bu = rd32(ctx, bu + 0x0Cu);
@@ -5621,8 +7331,9 @@ void fe5e_free_move_post_map_render(Context *ctx) {
         );
     }
 
-    /* 3. Hovered Ally / Player Unit in Idle Browse: Movement Ring + Outer Max Attack Reach Ring! */
-    if (hov_ally >= 0x00100000u && !g_ghost.active && g_prep_pick_unit == 0u) {
+    /* 3. Hovered Ally / Player Unit in Idle Browse: Movement Ring + Outer Max Attack Reach Ring!
+     *    Never draw movement/attack range rings when hovering a BG3 Downed unit! */
+    if (hov_ally >= 0x00100000u && !fe5e_downed_is_downed(hov_ally) && !g_ghost.active && g_prep_pick_unit == 0u) {
         float wx = 0.0f, wz = 0.0f;
         fm_get_live_unit_pos(ctx, hov_ally, &wx, &wz);
 
@@ -5631,7 +7342,7 @@ void fe5e_free_move_post_map_render(Context *ctx) {
         bool ready_player = (is_player && (ufl & 1u) == 0u);
         float mr = ready_player
                  ? fe5e_actions_get_remaining_mov_f(ctx, hov_ally)
-                 : (float)(int)fm_call_guest(ctx, 0x002CD408u, f_002CD408, hov_ally, 0u, 0u, 0u);
+                 : (float)(int)fm_call_guest(ctx, 0x002CD408u, f_002CD408, hov_ally, 3u, 0u, 0u);
         if (mr > 0.25f) {
             uint32_t ring_col = ready_player ? rgba_u32(0x52, 0xC8, 0xFF, 0x9E)
                                              : rgba_u32(0x88, 0xB4, 0xD8, 0x6A);
@@ -5767,7 +7478,40 @@ void fe5e_free_move_post_map_render(Context *ctx) {
 
     /* 5. 3D Glowing Target Circles during Attack / Pair Up / Trade / Staff / Dance / Separate
      *    (cleanly replaces Awakening's green & red square target tiles!) */
-    if (draw_target_rings) {
+    if (g_sep.active) {
+        int64_t now_ms = fm_now_ms();
+        float pulse = 0.5f + 0.5f * sinf((float)(now_ms % 60000LL) * 0.009f);
+
+        /* Free-Placement Separate Circle: smooth outer cyan placement ring + live drop reticle */
+        uint32_t outer_c = rgba_u32(0x58, 0xE0, 0xFF, 0xDC);
+        uint32_t outer_f = rgba_u32(0x28, 0xB4, 0xFF, 0x16);
+        draw_3d_ground_ring(
+            ctx, g_sep.lead_wx, g_sep.lead_wz,
+            FE5E_SEPARATE_MAX_R - 0.045f, FE5E_SEPARATE_MAX_R + 0.015f,
+            0.064f, 64, outer_c, outer_f
+        );
+
+        float r_p = 0.018f * pulse;
+        uint32_t ret_c = g_sep.valid
+                       ? rgba_u32(0x68, 0xF2, 0xFF, (uint8_t)(0xD8 + (int)(pulse * 0x24)))
+                       : rgba_u32(0xFF, 0x44, 0x48, (uint8_t)(0xD8 + (int)(pulse * 0x24)));
+        uint32_t ret_f = g_sep.valid
+                       ? rgba_u32(0x30, 0xC4, 0xFF, 0x36)
+                       : rgba_u32(0xFF, 0x24, 0x28, 0x34);
+        uint32_t dot_c = g_sep.valid
+                       ? rgba_u32(0xC0, 0xFA, 0xFF, 0xF0)
+                       : rgba_u32(0xFF, 0x90, 0x90, 0xF0);
+        draw_3d_ground_ring(
+            ctx, g_sep.drop_wx, g_sep.drop_wz,
+            0.35f + r_p, 0.43f + r_p,
+            0.074f, 28, ret_c, ret_f
+        );
+        draw_3d_ground_ring(
+            ctx, g_sep.drop_wx, g_sep.drop_wz,
+            0.0f, 0.055f,
+            0.078f, 12, dot_c, rgba_u32(0, 0, 0, 0)
+        );
+    } else if (draw_target_rings) {
         int64_t now_ms = fm_now_ms();
         float pulse = 0.5f + 0.5f * sinf((float)(now_ms % 60000LL) * 0.009f);
         bool is_attack   = (mt_mode == 0x03u);
@@ -5845,6 +7589,11 @@ void fe5e_free_move_post_map_render(Context *ctx) {
                         ? rgba_u32(0xFF, 0x20, 0x34, 0x34)
                         : rgba_u32(0x28, 0xE0, 0x68, 0x30);
         draw_3d_ground_ring(ctx, ai_twx, ai_twz, r_in, r_out, 0.074f, 28, ring_c, fill_c);
+    }
+
+    /* 7. BG3 Item Throwing 3D Parabolic Arc, Range Ring, Splash Circle, Flying Bottle & Burst */
+    if (draw_throw) {
+        draw_3d_throw_overlay(ctx);
     }
 
     /* Never call f_002F501C before PopState — f_002F501C begins a new uncommitted batch! */
@@ -5926,7 +7675,7 @@ void f_0027244C(Context *ctx) {
         if (ally != u && rd32(ctx, ally + 0x70u) == 0u) {
             uint32_t fl = rd32(ctx, ally + 0x94u);
             uint8_t hp = rd8(ctx, ally + 0x8Fu);
-            if (hp > 0u && (fl & (0xC0u | 0x20u | 0x08u | 0x04u)) == 0u) {
+            if (hp > 0u && (fl & (0xC0u | 0x20u | 0x08u | 0x04u)) == 0u && !fe5e_downed_is_downed(ally)) {
                 int8_t atx = (int8_t)rd8(ctx, ally + 0x90u);
                 int8_t atz = (int8_t)rd8(ctx, ally + 0x91u);
                 if (atx >= 0 && atx < 32 && atz >= 0 && atz < 32) {

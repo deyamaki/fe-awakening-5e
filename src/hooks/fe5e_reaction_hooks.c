@@ -1,5 +1,6 @@
 #include "recomp.h"
 #include "fe5e_debug.h"
+#include "fe5e_downed.h"
 #include "fe5e_log.h"
 #include "fe5e_reactions.h"
 
@@ -31,6 +32,8 @@ extern bool fe5e_free_move_is_ghost_active(void);
 extern int  fe5e_free_move_get_preview_trail(uint32_t *out_unit, Fe5eVec2 *out_pts, int max_pts);
 extern bool fe5e_free_move_get_unit_world_pos(Context *ctx, uint32_t unit_ptr, float *out_wx, float *out_wz);
 extern void fe5e_free_move_set_visual_world_pos(Context *ctx, uint32_t unit_ptr, float wx, float wz);
+extern bool fe5e_free_move_pick_logical_tile_at(Context *ctx, uint32_t unit_ptr, float wx, float wz, int8_t *out_tx, int8_t *out_tz);
+extern void f_002F712C(Context *ctx); /* MapGrid::Rebuild(grid) */
 
 static Fe5eReactionTable g_reactions;
 static Fe5eOaBattleSeq   g_oa_seq;
@@ -45,7 +48,7 @@ typedef struct Fe5eCapturedMovePath {
     int      sy;
     int      dx;
     int      dy;
-    uint8_t  dir_bytes[FE5E_MAX_PATH_WAYPOINTS];
+    uint8_t  dir_bytes[FE5E_MAX_GRID_MOVE_BYTES];
 } Fe5eCapturedMovePath;
 
 static Fe5eCapturedMovePath g_captured_move;
@@ -214,7 +217,7 @@ static int collect_oa_candidates(
             if (u != mover_ptr) {
                 uint32_t fl = rd32(ctx, u + 0x94u);
                 uint8_t hp  = rd8(ctx, u + 0x8Fu);
-                if (hp > 0u && (fl & (0xC0u | 0x20u | 0x04u)) == 0u) {
+                if (hp > 0u && (fl & (0xC0u | 0x20u | 0x04u)) == 0u && !fe5e_downed_is_downed(u)) {
                     bool has_rct = fe5e_reactions_has(&g_reactions, u);
                     bool active  = include_dormant || (!init_on) || (fac == 0u) || fe5e_initiative_is_unit_in_queue(u);
                     if ((!require_reaction || has_rct) && active) {
@@ -330,7 +333,7 @@ void fe5e_reactions_capture_move_path(Context *ctx, uint32_t unit_ptr) {
     g_captured_move.sy       = sy;
     g_captured_move.dx       = dx;
     g_captured_move.dy       = dy;
-    for (int i = 0; i < FE5E_MAX_PATH_WAYPOINTS; ++i) {
+    for (int i = 0; i < FE5E_MAX_GRID_MOVE_BYTES; ++i) {
         g_captured_move.dir_bytes[i] = rd8(ctx, map_move + (uint32_t)i);
         if ((g_captured_move.dir_bytes[i] & 0x80u) != 0u) break;
     }
@@ -345,6 +348,7 @@ void fe5e_reactions_on_unit_turn_begin(uint32_t unit_ptr) {
 }
 
 bool fe5e_reactions_unit_has_reaction(uint32_t unit_ptr) {
+    if (fe5e_downed_is_downed(unit_ptr)) return false;
     return fe5e_reactions_has(&g_reactions, unit_ptr);
 }
 
@@ -402,13 +406,13 @@ int fe5e_reactions_preview_oa_threats(Context *ctx, uint32_t *out_reactors, int 
     int sy = (int)(int8_t)rd8(ctx, map_move + 0x82u);
     if (sx < 0 || sx >= 32 || sy < 0 || sy >= 32) return 0;
 
-    uint8_t path_bytes[FE5E_MAX_PATH_WAYPOINTS];
-    for (int i = 0; i < FE5E_MAX_PATH_WAYPOINTS; ++i) {
+    uint8_t path_bytes[FE5E_MAX_GRID_MOVE_BYTES];
+    for (int i = 0; i < FE5E_MAX_GRID_MOVE_BYTES; ++i) {
         path_bytes[i] = rd8(ctx, map_move + (uint32_t)i);
         if ((path_bytes[i] & 0x80u) != 0u) break;
     }
 
-    npts = fe5e_reactions_decode_mind_path(sx, sy, path_bytes, FE5E_MAX_PATH_WAYPOINTS, pts, FE5E_MAX_PATH_WAYPOINTS);
+    npts = fe5e_reactions_decode_mind_path(sx, sy, path_bytes, FE5E_MAX_GRID_MOVE_BYTES, pts, FE5E_MAX_PATH_WAYPOINTS);
     if (npts < 2) return 0;
 
     Fe5eReactorCandidate cands[64];
@@ -486,13 +490,13 @@ int fe5e_reactions_get_threat_zones(Context *ctx, Fe5eThreatZone *out_zones, int
             int sx = (int)(int8_t)rd8(ctx, map_move + 0x81u);
             int sy = (int)(int8_t)rd8(ctx, map_move + 0x82u);
             if (sx >= 0 && sx < 32 && sy >= 0 && sy < 32) {
-                uint8_t path_bytes[FE5E_MAX_PATH_WAYPOINTS];
-                for (int i = 0; i < FE5E_MAX_PATH_WAYPOINTS; ++i) {
+                uint8_t path_bytes[FE5E_MAX_GRID_MOVE_BYTES];
+                for (int i = 0; i < FE5E_MAX_GRID_MOVE_BYTES; ++i) {
                     path_bytes[i] = rd8(ctx, map_move + (uint32_t)i);
                     if ((path_bytes[i] & 0x80u) != 0u) break;
                 }
                 Fe5eVec2 pts[FE5E_MAX_PATH_WAYPOINTS];
-                int npts = fe5e_reactions_decode_mind_path(sx, sy, path_bytes, FE5E_MAX_PATH_WAYPOINTS, pts, FE5E_MAX_PATH_WAYPOINTS);
+                int npts = fe5e_reactions_decode_mind_path(sx, sy, path_bytes, FE5E_MAX_GRID_MOVE_BYTES, pts, FE5E_MAX_PATH_WAYPOINTS);
                 if (npts >= 2) {
                     ex = pts[npts - 1].x;
                     ez = pts[npts - 1].z;
@@ -611,6 +615,7 @@ static bool prepare_next_oa_map_battle(Context *ctx, uint32_t mind_ptr) {
         uint16_t melee_iid = 0u;
         uint32_t idata = find_unit_weapon_data_ex(ctx, reactor, true, &melee_iid, &melee_slot);
         if (idata < 0x00100000u || melee_slot < 0 || melee_slot >= 5) continue;
+        if (fe5e_downed_is_downed(reactor)) continue;
 
         if (!fe5e_reactions_spend(&g_reactions, reactor)) continue;
 
@@ -706,6 +711,7 @@ int fe5e_reactions_dispatch_oa_step(
             uint8_t  hp_after = (mover >= 0x00100000u) ? rd8(ctx, mover + 0x8Fu) : 0u;
             uint32_t fl_after = (mover >= 0x00100000u) ? rd32(ctx, mover + 0x94u) : 0x40u;
             bool     dead     = (hp_after == 0u) || ((fl_after & 0x48u) != 0u);
+            bool     downed   = (!dead && fe5e_downed_is_downed(mover));
 
             g_oa_seq.in_oa_battle = false;
 
@@ -725,8 +731,8 @@ int fe5e_reactions_dispatch_oa_step(
                 dead ? 1 : 0
             );
 
-            /* If mover survived and more OAs remain along the path, chain the next Overworld MapBattle! */
-            if (!dead && prepare_next_oa_map_battle(ctx, mind_ptr)) {
+            /* If mover survived upright and more OAs remain along the path, chain the next Overworld MapBattle! */
+            if (!dead && !downed && prepare_next_oa_map_battle(ctx, mind_ptr)) {
                 return 1;
             }
 
@@ -735,11 +741,36 @@ int fe5e_reactions_dispatch_oa_step(
                 wr8(ctx, mind_ptr + k, g_oa_seq.saved_mind[k]);
             }
 
-            if (dead) {
-                /* Mover fell during the OA: MapBattle already played death fade, defeat quote,
-                 * Pair-Up unpair, Unit::Kill grid cleanup, and Kill EXP! Cancel mover's planned action cleanly. */
+            if (dead || downed) {
+                /* Mover fell (dead or Downed) during the OA: cancel mover's planned action cleanly! */
                 wr8(ctx, mind_ptr + 0x07u, 1u); /* FE5E_MIND_WAIT -> FinishAction cleans up cleanly */
                 if (out_mover_killed) *out_mover_killed = true;
+
+                if (downed && !dead && mover >= 0x00100000u) {
+                    /* Snap Downed mover's logical tile (Unit+0x90/+0x91, MapMind+0x05/+0x06, MapInfo+0x52)
+                     * to where they actually fell (the OA exit spot) instead of leaving it stranded at
+                     * their far-away Dash destination (which caused camera & targeting pans to jump there!). */
+                    float fall_wx = g_oa_seq.dest_wx, fall_wz = g_oa_seq.dest_wz;
+                    read_unit_world_pos(ctx, mover, &fall_wx, &fall_wz);
+                    int8_t fall_tx = (int8_t)rd8(ctx, mover + 0x90u);
+                    int8_t fall_tz = (int8_t)rd8(ctx, mover + 0x91u);
+                    if (fe5e_free_move_pick_logical_tile_at(ctx, mover, fall_wx, fall_wz, &fall_tx, &fall_tz)) {
+                        wr8(ctx, mover + 0x90u, (uint8_t)fall_tx);
+                        wr8(ctx, mover + 0x91u, (uint8_t)fall_tz);
+                        wr8(ctx, mind_ptr + 0x05u, (uint8_t)fall_tx);
+                        wr8(ctx, mind_ptr + 0x06u, (uint8_t)fall_tz);
+                        fe5e_free_move_set_visual_world_pos(ctx, mover, fall_wx, fall_wz);
+                        uint32_t mi_r = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+                        if (mi_r >= 0x00100000u) {
+                            rct_call_guest(ctx, 0x002F712Cu, f_002F712C, mi_r + 0x52u, 0u, 0u);
+                        }
+                        fe5e_log_cat(
+                            FE5E_LVL_INFO, FE5E_CAT_MOVE,
+                            "[5E REACT] Downed mover 0x%08X snapped logical tile to OA fall spot (%d,%d) [%.2f,%.2f]",
+                            mover, (int)fall_tx, (int)fall_tz, fall_wx, fall_wz
+                        );
+                    }
+                }
 
                 /* If mover was Paired Up, f_0019757C unpaired the surviving partner onto a live map tile;
                  * restore partner's visual MapActor & continuous g_fpos away from the temporary OA exit point! */
@@ -818,26 +849,26 @@ int fe5e_reactions_dispatch_oa_step(
         (int)(int8_t)rd8(ctx, map_move + 0x82u) == sy &&
         (rd8(ctx, map_move) & 0x80u) == 0u &&
         rd8(ctx, map_move) != 0u) {
-        uint8_t path_bytes[FE5E_MAX_PATH_WAYPOINTS];
-        for (int i = 0; i < FE5E_MAX_PATH_WAYPOINTS; ++i) {
+        uint8_t path_bytes[FE5E_MAX_GRID_MOVE_BYTES];
+        for (int i = 0; i < FE5E_MAX_GRID_MOVE_BYTES; ++i) {
             path_bytes[i] = rd8(ctx, map_move + (uint32_t)i);
             if ((path_bytes[i] & 0x80u) != 0u) break;
         }
-        npts = fe5e_reactions_decode_mind_path(sx, sy, path_bytes, FE5E_MAX_PATH_WAYPOINTS, pts, FE5E_MAX_PATH_WAYPOINTS);
+        npts = fe5e_reactions_decode_mind_path(sx, sy, path_bytes, FE5E_MAX_GRID_MOVE_BYTES, pts, FE5E_MAX_PATH_WAYPOINTS);
     } else if (g_captured_move.valid &&
                g_captured_move.unit_ptr == mover_ptr &&
                g_captured_move.sx == sx &&
                g_captured_move.sy == sy &&
                g_captured_move.dx == dx &&
                g_captured_move.dy == dy) {
-        npts = fe5e_reactions_decode_mind_path(sx, sy, g_captured_move.dir_bytes, FE5E_MAX_PATH_WAYPOINTS, pts, FE5E_MAX_PATH_WAYPOINTS);
+        npts = fe5e_reactions_decode_mind_path(sx, sy, g_captured_move.dir_bytes, FE5E_MAX_GRID_MOVE_BYTES, pts, FE5E_MAX_PATH_WAYPOINTS);
     } else if ((rd8(ctx, mind_ptr + 0x12u) & 0x80u) == 0u && rd8(ctx, mind_ptr + 0x12u) != 0u) {
-        uint8_t path_bytes[FE5E_MAX_PATH_WAYPOINTS];
-        for (int i = 0; i < FE5E_MAX_PATH_WAYPOINTS; ++i) {
+        uint8_t path_bytes[FE5E_MAX_GRID_MOVE_BYTES];
+        for (int i = 0; i < FE5E_MAX_GRID_MOVE_BYTES; ++i) {
             path_bytes[i] = rd8(ctx, mind_ptr + 0x12u + (uint32_t)i);
             if ((path_bytes[i] & 0x80u) != 0u) break;
         }
-        npts = fe5e_reactions_decode_mind_path(sx, sy, path_bytes, FE5E_MAX_PATH_WAYPOINTS, pts, FE5E_MAX_PATH_WAYPOINTS);
+        npts = fe5e_reactions_decode_mind_path(sx, sy, path_bytes, FE5E_MAX_GRID_MOVE_BYTES, pts, FE5E_MAX_PATH_WAYPOINTS);
     }
 
     if (npts < 2 && (dx != sx || dy != sy) && dx >= 0 && dx < 32 && dy >= 0 && dy < 32) {

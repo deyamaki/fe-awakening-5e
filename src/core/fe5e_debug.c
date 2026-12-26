@@ -30,6 +30,8 @@ static Fe5eDebugConfig g_cfg = {
     .hp_scale_pct           = 60,/* Slice 1.9: Scale Max HP pools to 60% (BG3-proportioned pacing) */
     .disable_spd_double     = 1, /* Slice 1.9: Disable SPD>=+5 follow-up doubling (Brave kept) */
     .enable_5e_healing      = 1, /* Slice 1.10: 5e Healing Staves & Potions dice rolls */
+    .enable_5e_death_saves  = 1, /* BG3 Downed state, Death Saving Throws & Help revive */
+    .downed_ai_mode         = 0, /* 0=Tactical/Fair (prefer upright), 1=Ruthless, 2=Merciful */
     .enable_pairup_exp_share = 1,/* EXP: 50% Pair-Up partner shared EXP (level-diff scaled) */
     .enable_camp_catchup_exp = 1,/* EXP: Chapter-clear Camp Catch-Up toward Squad Median - 2 */
     .disable_counterattacks = 1, /* Pillar 4: BG3 one-sided attacks (remove vanilla counterattacks) */
@@ -49,6 +51,7 @@ static Fe5eDebugConfig g_cfg = {
     .enable_5e_high_ground   = 1,/* Pillar 3: BG3 High Ground (+2) / Low Ground (-2) on ranged attack rolls */
     .enable_free_camera      = 1,/* Camera: 360-deg Free Tactical Cam (Right Stick Yaw/Pitch, R+RY Zoom) */
     .enable_free_movement    = 1,/* Pillar 3: Steerable Ghost + Glowing FE Curved Arrow + Off-Grid Movement (meters) */
+    .bg3_direct_move         = 1,/* BG3 direct commit-on-move: 1=A commits walk & stays (inching), Y opens Unit Menu */
     .force_roll_mode       = FE5E_FORCE_MODE_AUTO,
     .force_d20             = 0,
     .dedupe_forecast       = 1,
@@ -93,6 +96,8 @@ static void apply_kv(const char *key, int val) {
     else if (strcmp(key, "hp_scale_pct") == 0)           g_cfg.hp_scale_pct = (val >= 25 && val <= 100) ? val : 60;
     else if (strcmp(key, "disable_spd_double") == 0)     g_cfg.disable_spd_double = val ? 1 : 0;
     else if (strcmp(key, "enable_5e_healing") == 0)      g_cfg.enable_5e_healing = val ? 1 : 0;
+    else if (strcmp(key, "enable_5e_death_saves") == 0)  g_cfg.enable_5e_death_saves = val ? 1 : 0;
+    else if (strcmp(key, "downed_ai_mode") == 0)         g_cfg.downed_ai_mode = (val >= 0 && val <= 2) ? val : 0;
     else if (strcmp(key, "enable_pairup_exp_share") == 0) g_cfg.enable_pairup_exp_share = val ? 1 : 0;
     else if (strcmp(key, "enable_camp_catchup_exp") == 0) g_cfg.enable_camp_catchup_exp = val ? 1 : 0;
     else if (strcmp(key, "disable_counterattacks") == 0) g_cfg.disable_counterattacks = val ? 1 : 0;
@@ -112,6 +117,7 @@ static void apply_kv(const char *key, int val) {
     else if (strcmp(key, "enable_5e_high_ground") == 0)    g_cfg.enable_5e_high_ground = val ? 1 : 0;
     else if (strcmp(key, "enable_free_camera") == 0)       g_cfg.enable_free_camera = val ? 1 : 0;
     else if (strcmp(key, "enable_free_movement") == 0)     g_cfg.enable_free_movement = val ? 1 : 0;
+    else if (strcmp(key, "bg3_direct_move") == 0)          g_cfg.bg3_direct_move = val ? 1 : 0;
     else if (strcmp(key, "force_roll_mode") == 0) g_cfg.force_roll_mode = val;
     else if (strcmp(key, "force_d20") == 0)      g_cfg.force_d20 = (val >= 0 && val <= 20) ? val : 0;
     else if (strcmp(key, "dedupe_forecast") == 0) g_cfg.dedupe_forecast = val ? 1 : 0;

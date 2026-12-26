@@ -57,6 +57,7 @@ typedef struct Fe5eMatchupModifiers {
     bool         threatened_disadv; /* True when BG3 Threatened imposed Disadvantage on a ranged attack */
     bool         breaker_adv;       /* True when attacker's <Weapon>breaker granted Advantage */
     bool         breaker_dis;       /* True when defender's <Weapon>breaker imposed Disadvantage */
+    bool         downed_adv;        /* True when defender is Downed / Unconscious (5e/BG3 Advantage) */
     bool         canceled;     /* True when adv_sources > 0 && dis_sources > 0 (strict 5e cancel) */
     Fe5eRollMode mode;         /* Final resolved roll mode */
 } Fe5eMatchupModifiers;
@@ -82,6 +83,30 @@ typedef enum Fe5eArmorTier {
 #define FE5E_FORGE_MAX_CRIT_PIPS  2u /* -1 Crit Threshold per pip (max -2, global floor 17-20; 0 on Save Spells) */
 #define FE5E_FORGE_MAX_TOTAL_PIPS 4u /* Max 4 total pips per weapon across Mt + Hit + Crit */
 #define FE5E_FORGE_COST_MULT      3u /* 3x Forge gold cost multiplier (counters Awakening's abundant gold) */
+
+/* Weapon Proficiency '+' Sub-Tiers (Padded 201-WEXP Track: E -> D -> D+ -> C -> C+ -> B -> B+ -> A -> A+, no E+) */
+#define FE5E_WEXP_E               1u   /* 1..15   (15 WEXP to D)  */
+#define FE5E_WEXP_D               16u  /* 16..35  (20 WEXP to D+) */
+#define FE5E_WEXP_D_PLUS          36u  /* 36..55  (20 WEXP to C)  */
+#define FE5E_WEXP_C               56u  /* 56..80  (25 WEXP to C+) */
+#define FE5E_WEXP_C_PLUS          81u  /* 81..105 (25 WEXP to B)  */
+#define FE5E_WEXP_B               106u /* 106..135(30 WEXP to B+) */
+#define FE5E_WEXP_B_PLUS          136u /* 136..165(30 WEXP to A)  */
+#define FE5E_WEXP_A               166u /* 166..200(35 WEXP to A+) */
+#define FE5E_WEXP_MAX_A_PLUS      201u /* 201     (MAX A+ mastery) */
+
+typedef enum Fe5eWeaponRankTier {
+    FE5E_WRANK_NONE   = 0, /* 0        : cannot wield */
+    FE5E_WRANK_E      = 1, /* 1..15    : E  (equips E; goes straight to D, no E+) */
+    FE5E_WRANK_D      = 2, /* 16..35   : D  (equips D, +0 mastery) */
+    FE5E_WRANK_D_PLUS = 3, /* 36..55   : D+ (D mastery: +0 Hit, +1 Dmg) */
+    FE5E_WRANK_C      = 4, /* 56..80   : C  (equips C, +0 mastery on C) */
+    FE5E_WRANK_C_PLUS = 5, /* 81..105  : C+ (C mastery: +0 Hit, +2 Dmg) */
+    FE5E_WRANK_B      = 6, /* 106..135 : B  (equips B, +0 mastery on B) */
+    FE5E_WRANK_B_PLUS = 7, /* 136..165 : B+ (B mastery: +1 Hit, +2 Dmg) */
+    FE5E_WRANK_A      = 8, /* 166..200 : A  (equips A, +0 mastery on A) */
+    FE5E_WRANK_A_PLUS = 9  /* 201+     : A+ (A mastery: +1 Hit, +3 Dmg) */
+} Fe5eWeaponRankTier;
 
 /* Awakening ItemData(+0x30) & JobData(+0x5A) verified effectiveness bitflags */
 #define FE5E_EFF_FLIER    0x01u
@@ -204,6 +229,7 @@ typedef struct Fe5eUnitSnapshot {
     uint8_t  skill_dmg_dice_sides;  /* e.g. Gamble: 6 (+1d6) */
     bool     skill_adv_breaker;     /* Attacker's <Wpn>breaker matches defender's weapon */
     bool     skill_dis_breaker;     /* Defender's <Wpn>breaker matches attacker's weapon */
+    bool     is_downed;             /* BG3 Downed / Unconscious state (grants Advantage to attackers) */
 } Fe5eUnitSnapshot;
 
 /* Detailed damage profile (min/max/avg + dice expression) for Forecast & Roll execution */

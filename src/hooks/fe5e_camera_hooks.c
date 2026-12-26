@@ -1,6 +1,7 @@
 #include "recomp.h"
 #include "fe5e_camera.h"
 #include "fe5e_debug.h"
+#include "fe5e_downed.h"
 #include "fe5e_log.h"
 
 #include <math.h>
@@ -650,13 +651,34 @@ void f_00282144(Context *ctx) {
  * and f_003DD6EC overrides CPU registers r2 (anim_id) and r3 (frame) on the fly!
  * Guest MapActor RAM is NEVER mutated -> units can NEVER get stuck in a wrong facing!
  * ============================================================================ */
+static uint32_t g_actor_hp_restore_unit = 0u;
+static uint8_t  g_actor_hp_restore_val  = 0u;
+
 void f_003D0E7C(Context *ctx) {
     if (ctx->r[15] == 0x003D0E7Cu) {
-        g_drawing_actor_ptr  = ctx->r[0];
-        g_drawing_render_ptr = ctx->r[1];
+        g_drawing_actor_ptr     = ctx->r[0];
+        g_drawing_render_ptr    = ctx->r[1];
+        g_actor_hp_restore_unit = 0u;
+        if (g_drawing_actor_ptr >= 0x00100000u && cam_readable(ctx, g_drawing_actor_ptr, 4u)) {
+            uint32_t unit = rd32(ctx, g_drawing_actor_ptr);
+            if (unit >= 0x00100000u && fe5e_downed_is_downed(unit) && cam_writable(ctx, unit + 0x8Fu, 1u)) {
+                /* Temporarily display true 0 HP so overworld mini-HP bar renders completely empty! */
+                uint8_t cur_hp = rd8(ctx, unit + 0x8Fu);
+                if (cur_hp > 0u) {
+                    g_actor_hp_restore_unit = unit;
+                    g_actor_hp_restore_val  = cur_hp;
+                    wr8(ctx, unit + 0x8Fu, 0u);
+                }
+            }
+        }
     }
     __orig_f_003D0E7C(ctx);
     if (ctx->exit == EXIT_NONE) {
+        if (g_actor_hp_restore_unit >= 0x00100000u) {
+            wr8(ctx, g_actor_hp_restore_unit + 0x8Fu, g_actor_hp_restore_val);
+            g_actor_hp_restore_unit = 0u;
+            g_actor_hp_restore_val  = 0u;
+        }
         uint32_t actor  = g_drawing_actor_ptr;
         uint32_t render = g_drawing_render_ptr;
         g_drawing_actor_ptr  = 0u;

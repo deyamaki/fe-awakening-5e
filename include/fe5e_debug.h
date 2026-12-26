@@ -49,6 +49,8 @@ typedef struct Fe5eDebugConfig {
     int  hp_scale_pct;           /* Slice 1.9: Max HP pool scaling % (60 = BG3-proportioned, 100 = Vanilla) */
     int  disable_spd_double;     /* Slice 1.9: 1=Remove SPD>=+5 speed doubling (Brave weapons kept) */
     int  enable_5e_healing;      /* Slice 1.10: 5e Healing Staves & Potions dice rolls */
+    int  enable_5e_death_saves;  /* BG3 Downed state, Death Saving Throws & Help revive */
+    int  downed_ai_mode;         /* 0=Tactical/Fair (prefer upright), 1=Ruthless (finish downed), 2=Merciful (ignore) */
     int  enable_pairup_exp_share;/* EXP: 50% Pair-Up partner shared EXP (level-difference scaled) */
     int  enable_camp_catchup_exp;/* EXP: Chapter-clear Camp Catch-Up toward Squad Median - 2 */
     int  disable_counterattacks; /* Pillar 4: 1=BG3 one-sided attacks (no automatic counterattacks) */
@@ -68,6 +70,7 @@ typedef struct Fe5eDebugConfig {
     int  enable_5e_high_ground;  /* Pillar 3: 1=BG3 High Ground (+2) / Low Ground (-2) on ranged attack rolls */
     int  enable_free_camera;     /* Camera: 1=360-deg Free Cam (Right Stick Yaw/Pitch, R+RY Zoom, persistent unit facing) */
     int  enable_free_movement;   /* Pillar 3: 1=BG3/FE Steerable Ghost + Glowing Curved Arrow + Off-Grid Movement (meters) */
+    int  bg3_direct_move;        /* BG3 direct commit-on-move: 1=A commits walk & stays (inching), Y opens Unit Menu */
     int  force_roll_mode;        /* 0=AUTO, 1=NORMAL, 2=ADV, 3=DISADV */
     int  force_d20;              /* 0=OFF, 1..20=deterministic die override */
     int  dedupe_forecast;        /* 0/1: suppress identical repeated per-frame forecast spam */

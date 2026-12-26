@@ -8,9 +8,10 @@
 extern "C" {
 #endif
 
-#define FE5E_MAX_REACTION_UNITS 128
-#define FE5E_MAX_OA_TRIGGERS    16
-#define FE5E_MAX_PATH_WAYPOINTS 64
+#define FE5E_MAX_REACTION_UNITS  128
+#define FE5E_MAX_OA_TRIGGERS     16
+#define FE5E_MAX_PATH_WAYPOINTS  192 /* Must be >= FE5E_MAX_TRAIL_PTS (160) so long Dash trails never truncate! */
+#define FE5E_MAX_GRID_MOVE_BYTES 64  /* Awakening's legacy MapMove/MapMind step-byte buffer bound */
 
 /* Continuous world-space melee reach radii (1.0 world unit = 1 tile = 1.5 m):
  *   1.50f matches FE5E_MELEE_INTERACT_REACH (2.25 m) identically so there is zero edge gap

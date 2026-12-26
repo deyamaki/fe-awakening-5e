@@ -1,11 +1,15 @@
 #include "recomp.h"
+#include "fe5e_actions.h"
 #include "fe5e_config.h"
 #include "fe5e_debug.h"
+#include "fe5e_downed.h"
 #include "fe5e_free_move.h"
 #include "fe5e_hooks.h"
 #include "fe5e_log.h"
 #include "fe5e_reactions.h"
 #include "fe5e_rules.h"
+#include "fe5e_submenu.h"
+#include "fe5e_throw.h"
 
 #include <math.h>
 #include <stdbool.h>
@@ -15,8 +19,23 @@
 #include <time.h>
 
 extern bool  fe5e_free_move_get_unit_world_pos(Context *ctx, uint32_t unit_ptr, float *out_wx, float *out_wz);
+extern void  fe5e_free_move_set_visual_world_pos(Context *ctx, uint32_t unit_ptr, float wx, float wz);
 extern float fe5e_free_move_sample_ground_y(Context *ctx, float wx, float wz);
+extern bool  fe5e_free_move_find_safe_drop_spot(
+    Context *ctx, uint32_t lead_u, uint32_t partner_u,
+    int8_t *out_tx, int8_t *out_tz, float *out_wx, float *out_wz
+);
+extern void  fe5e_actions_on_unit_revived(Context *ctx, uint32_t revived_u);
 extern bool  fe5e_reactions_is_oa_battle_active(void);
+extern void  fe5e_hud_push_action_toast(uint32_t unit_ptr, const char *label, uint32_t rgba, bool is_ai);
+extern bool  fe5e_actions_get_pairup_preview_cost(
+    Context *ctx,
+    uint32_t lead_ptr,
+    uint32_t partner_ptr,
+    Fe5ePairUpLeadCost *out_applied_mode,
+    bool *out_lead_done,
+    float *out_half_mov_m
+);
 
 /* Original recompiled functions renamed by scripts/build_mod.py */
 extern void __orig_f_002B49A4(Context *ctx); /* BattleCalc::GetDamage */
@@ -47,9 +66,16 @@ extern void __orig_f_003E0E80(Context *ctx); /* RefineMenu::EditParam::OnTick (e
 extern void __orig_f_0026BCE0(Context *ctx); /* Refine::CalcCost (scales Forge gold costs by 3x) */
 extern void __orig_f_002681E0(Context *ctx); /* BattleCalc::ResolveStrikeSimple */
 extern void __orig_f_002687E0(Context *ctx); /* BattleCalc::ResolveStrikeMain */
+extern void __orig_f_0019757C(Context *ctx); /* MapSeqBattle::PostDeathUnpair (Downed auto-Separate & TPK check) */
 extern void __orig_f_002F1164(Context *ctx); /* Random::GetValue(rng_state, max) */
-extern void __orig_f_003CDCD4(Context *ctx); /* ExpProc::ApplyLeadWeaponExp */
+extern void __orig_f_003CDCD4(Context *ctx); /* ExpProc::ApplyLeadWeaponExp (+ 0x002CEED8 Unit::AddWeaponExp entry!) */
 extern void __orig_f_003CE188(Context *ctx); /* ExpProc::ApplySupportWeaponExp */
+extern void __orig_f_001F27A8(Context *ctx); /* StatusScreen::DrawWeaponRankPill (draws '+' badge & bar notch) */
+extern void __orig_f_0020B678(Context *ctx); /* sortieRelianceMenu::RelianceMenuItem::Draw (Support EXP progress bar) */
+extern void __orig_f_002764DC(Context *ctx); /* Unit::GetMapSupportHearts (2x Family support pacing) */
+extern void __orig_f_002DD940(Context *ctx); /* Unit::CreateFromDispos (sync PersonData/JobData WEXP before spawn) */
+extern void __orig_f_002CF66C(Context *ctx); /* Unit::InitFromPerson (sync PersonData/JobData WEXP before init) */
+extern void __orig_f_002EDEF4(Context *ctx); /* Unit::GetStat (applies BG3 thrown half-tonic splash buffs) */
 extern void __orig_f_003CE670(Context *ctx); /* ExpProc::Init (Pair-Up 50% EXP Share) */
 extern void __orig_f_00153EA8(Context *ctx); /* ChapterSeq::OnChapterClear (Camp Catch-Up floor log) */
 extern void __orig_f_00192728(Context *ctx); /* MenuItem::OnYButton (Manual Camp Catch-Up Level-Up) */
@@ -73,14 +99,21 @@ extern void f_002F4F9C(Context *ctx);        /* Render::SetTexture (0 = untextur
 extern void f_002F4F4C(Context *ctx);        /* Render::CommitBatch */
 extern void f_002F4E70(Context *ctx);        /* Render::PopState */
 extern void f_002F0CC8(Context *ctx);        /* Draw 2D solid rectangle (r0=rgba_ptr, s0=x, s1=y, s2=z, s3=w, s4=h) */
-extern void f_002F4480(Context *ctx);        /* Proc::Find(proc_desc) -> Proc* (used to locate live RefineProc) */
+extern void f_002F4480(Context *ctx);        /* Proc::Find(proc_desc) -> Proc* (used to locate live RefineProc / ProcRelianceMenu) */
+extern void f_002AFF34(Context *ctx);        /* PersonData::FindSupportEntry(personA, personB, &out_slot) -> SupportData* */
+extern void f_002D9DAC(Context *ctx);        /* Unit::GetParentChildRelation(uA, uB) -> child Unit* or 0 */
+extern void f_002B5B50(Context *ctx);        /* Unit::AreSiblings(uA, uB) -> bool */
 extern void f_0027D230(Context *ctx);        /* Unit::GetGrowthRate(unit, stat_idx) -> total growth % */
-extern void f_002EDEF4(Context *ctx);        /* Unit::GetStat(unit, stat_idx, flags) -> current stat */
 extern void f_002C48F8(Context *ctx);        /* Unit::GetStatCap(unit, stat_idx) -> stat cap */
 extern void f_002D0F14(Context *ctx);        /* JobData::GetLearnSkill(job_ptr, level) -> skill_id */
 extern void f_002EBA08(Context *ctx);        /* Unit::HasSkill(unit, skill_id) -> bool */
 extern void f_002D0DE8(Context *ctx);        /* Unit::AddSkill(unit, skill_id) -> bool */
 extern void f_002D0DD0(Context *ctx);        /* Unit::AddLearnedSkillBit(unit+0x1F, skill_id) */
+extern void f_002EB77C(Context *ctx);        /* Unit::Unpair(lead_unit) */
+extern void f_002EB53C(Context *ctx);        /* MapGrid::SetUnit(grid, unit, flag, x, y) */
+extern void f_002ECB44(Context *ctx);        /* TerrainData::GetMoveCost(terrain, move_type) -> int (-1=impassable) */
+extern void f_002F729C(Context *ctx);        /* MapActor::SyncPosFromUnit(actor, sync_partner) */
+extern void f_00397D64(Context *ctx);        /* MapStatus::SetGameOver(ms) */
 extern void fe5e_text_refresh_status_tooltips(Context *ctx);
 
 /* Verified return addresses inside Top/Bottom Battle Forecast & Unit Status drawers */
@@ -101,6 +134,7 @@ extern void fe5e_text_refresh_status_tooltips(Context *ctx);
 #define LR_TOP_FC_DASH_HIT        0x00416E78u
 #define LR_TOP_FC_DASH_CRIT       0x00416F0Cu
 #define LR_BOT_FC_DMG             0x002E1750u
+#define LR_STATUS_CUR_HP    0x001F17F4u
 #define LR_STATUS_MOV       0x001F19D8u
 #define LR_STATUS_ATK       0x001F1A48u
 #define LR_STATUS_HIT       0x001F1AD4u
@@ -590,7 +624,8 @@ static void read_unit_base_stats(Context *ctx, uint32_t unit_ptr, uint8_t out[8]
         if (pp) safe_read8(ctx, pp + 0x1Cu + i, &pb);
         if (jp) safe_read8(ctx, jp + 0x18u + i, &jb);
         safe_read8(ctx, unit_ptr + 0x84u + i, &ud);
-        int32_t eff = (int32_t)(int8_t)pb + (int32_t)(int8_t)jb + (int32_t)(int8_t)ud;
+        int32_t eff = (int32_t)(int8_t)pb + (int32_t)(int8_t)jb + (int32_t)(int8_t)ud
+                    + (int32_t)fe5e_throw_global_tonic_bonus(unit_ptr, (uint8_t)i);
         if (eff < 0) eff = 0;
         if (eff > 99) eff = 99;
         out[i] = (uint8_t)eff;
@@ -689,6 +724,7 @@ static GuestBattleSide read_battle_side(Context *ctx, uint32_t side_ptr) {
         s.snap.fe_lck  = stats[5];
         s.snap.fe_def  = stats[6];
         s.snap.fe_res  = stats[7];
+        s.snap.is_downed = fe5e_downed_is_downed(s.unit_ptr);
         int jidx = fe5e_job_ptr_to_idx(ctx, jp);
         s.snap.class_id = (jidx >= 0) ? (uint8_t)jidx : 0u;
         s.snap.is_promoted = fe5e_job_is_promoted(s.snap.class_id) ? 1u : 0u;
@@ -820,7 +856,7 @@ static int collect_live_ring_aura_units(Context *ctx, Fe5eRingAuraUnit *out_arr,
             uint8_t hp = 0u;
             safe_read32(ctx, u + 0x94u, &fl);
             safe_read8(ctx, u + 0x8Fu, &hp);
-            if (hp > 0u && (fl & (0xC0u | 0x20u | 0x08u)) == 0u) {
+            if (hp > 0u && (fl & (0xC0u | 0x20u | 0x08u)) == 0u && !fe5e_downed_is_downed(u)) {
                 uint32_t pos_u = u;
                 if ((fl & 0x04u) != 0u) {
                     /* Stowed Pair-Up backline partner: inherit Lead's continuous position */
@@ -1094,14 +1130,21 @@ typedef struct Active5eStrike {
     bool             rolled;
     bool             heavy_deflect; /* Non-Nat-1 miss vs Heavy Armor -> plays 0-dmg Clang/Tink animation! */
     bool             is_dual_guard;
+    bool             downed_clamped; /* Lethal hit clamped to 1 HP proxy internally; patch visual event to raw dmg & 0 HP! */
+    int32_t          downed_raw_dmg;
     uint32_t         skill_id;
     uint32_t         side_idx;
+    uint32_t         calc_ptr;
+    int32_t          def_calc_hp;
     GuestBattleSide  atk;
     GuestBattleSide  def;
     Fe5eAttackResult res;
 } Active5eStrike;
 
 static Active5eStrike g_strike;
+static uint32_t       g_downed_calc_ptr           = 0u;
+static uint32_t       g_downed_calc_unit          = 0u;
+static uint32_t       g_pending_downed_toast_unit = 0u;
 static Fe5eRng        g_5e_rng;
 static bool           g_5e_rng_ready = false;
 
@@ -1136,6 +1179,7 @@ static void execute_strike_5e_roll(const Fe5eDebugConfig *cfg, uint32_t entropy)
      */
     Fe5eArmorTier def_tier = fe5e_job_armor_tier(g_strike.def.snap.class_id);
     g_strike.heavy_deflect = (!g_strike.res.is_save_spell &&
+                              !g_strike.def.snap.is_downed &&
                               !g_strike.res.is_hit &&
                               !g_strike.res.is_fumble &&
                               def_tier == FE5E_ARMOR_HEAVY &&
@@ -1307,12 +1351,15 @@ void f_002B4CF0(Context *ctx) {
             bool has_luck = fe5e_has_halfling_luck(atk.snap.fe_lck);
             Fe5ePairUpBonus pu = fe5e_compute_pairup_bonus(&atk.snap);
             uint8_t eff_match = mods.eff_mask;
+            uint8_t req_wexp = fe5e_weapon_effective_req_wexp(atk.snap.weapon_id, atk.snap.weapon_wexp);
             wpn_ench     = fe5e_weapon_enchant_bonus(atk.snap.weapon_wexp, atk.snap.weapon_might);
-            rank_atk     = fe5e_rank_atk_bonus(atk.snap.unit_weapon_wexp);
+            rank_atk     = fe5e_rank_atk_bonus_ex(atk.snap.unit_weapon_wexp, req_wexp);
             armor_pierce = fe5e_effective_ac_pierce(eff_match);
             atk_bonus    = fe5e_compute_effective_attack_bonus(&atk.snap, &def.snap) + (int32_t)mods.wt_atk_mod + (int32_t)mods.elev_atk_mod;
-            target_ac    = fe5e_compute_effective_ac(&atk.snap, &def.snap);
-            hit_5e       = fe5e_calc_hit_chance_pct_bless(atk_bonus, target_ac, mode, has_luck, pu.bless_die);
+            target_ac    = def.snap.is_downed ? 0 : fe5e_compute_effective_ac(&atk.snap, &def.snap);
+            hit_5e       = def.snap.is_downed
+                         ? 100u
+                         : fe5e_calc_hit_chance_pct_bless(atk_bonus, target_ac, mode, has_luck, pu.bless_die);
 
             /*
              * Slice 1.1: Override Battle Forecast Hit% with exact 5e (1d20 + AtkBonus >= AC) odds.
@@ -1398,7 +1445,9 @@ void f_002B4DA4(Context *ctx) {
     Fe5eRollMode mode = mods.mode;
     bool has_luck = can_atk && fe5e_has_halfling_luck(atk.snap.fe_lck);
     uint8_t crit_thr = can_atk ? fe5e_effective_crit_threshold(&atk.snap) : FE5E_CRIT_NAT_ROLL;
-    uint8_t crit_5e = fe5e_calc_crit_chance_pct_ex(crit_thr, mode, has_luck);
+    uint8_t crit_5e = (can_atk && def.snap.is_downed)
+                    ? 100u
+                    : fe5e_calc_crit_chance_pct_ex(crit_thr, mode, has_luck);
     bool applied_5e = false;
 
     if (can_atk) {
@@ -1481,7 +1530,40 @@ void f_002B49A4(Context *ctx) {
         if (g_strike.heavy_deflect) {
             ctx->r[0] = 0u; /* Forces 0-damage CLANG / "No Damage!" deflect animation on Heavy Armor! */
         } else if (cfg->enable_5e_damage_rolls && g_strike.rolled && g_strike.res.is_hit) {
-            ctx->r[0] = (uint32_t)g_strike.res.damage;
+            int32_t applied_dmg = g_strike.res.damage;
+            if (cfg->enable_5e_death_saves && def.unit_ptr >= 0x00100000u) {
+                uint32_t def_force = 0u;
+                uint8_t  def_fac   = 0xFFu;
+                if (safe_read32(ctx, def.unit_ptr + 0x6Cu, &def_force) && def_force >= 0x00100000u) {
+                    safe_read8(ctx, def_force + 0x08u, &def_fac);
+                }
+                int32_t clamped = 0;
+                if (fe5e_downed_should_clamp_lethal(
+                        true, def_fac, def.unit_ptr, g_strike.def_calc_hp, applied_dmg, &clamped)) {
+                    int32_t raw_lethal = applied_dmg;
+                    applied_dmg = clamped;
+                    fe5e_downed_enter(def.unit_ptr);
+                    g_strike.downed_clamped     = true;
+                    g_strike.downed_raw_dmg     = (raw_lethal > 0) ? raw_lethal : 1;
+                    g_downed_calc_ptr           = g_strike.calc_ptr;
+                    g_downed_calc_unit          = def.unit_ptr;
+                    g_pending_downed_toast_unit = def.unit_ptr; /* Fire toast post-battle in f_0019757C! */
+                    fe5e_log_cat(
+                        FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+                        "[5E DOWN] Unit 0x%08X dropped to 0 HP -> DOWNED (1 HP proxy; dmg %d clamped to %d)",
+                        def.unit_ptr, g_strike.res.damage, clamped
+                    );
+                    fe5e_trace_json(
+                        FE5E_CAT_COMBAT, "unit_downed",
+                        "\"unit\":\"0x%08X\",\"hp_before\":%d,\"raw_dmg\":%d,\"clamped_dmg\":%d",
+                        def.unit_ptr, g_strike.def_calc_hp, g_strike.res.damage, clamped
+                    );
+                } else if (fe5e_downed_is_downed(def.unit_ptr) && applied_dmg < 1) {
+                    /* Coup-de-Grace on an already-Downed unit ALWAYS deals at least 1 damage! */
+                    applied_dmg = 1;
+                }
+            }
+            ctx->r[0] = (uint32_t)(applied_dmg > 0 ? applied_dmg : 0);
         }
     } else if (!in_strike_dmg && cfg->enable_5e_damage_rolls && can_atk) {
         /* Forecast & AI callers receive expected average 5e dice damage */
@@ -1668,9 +1750,10 @@ void f_003EEA6C(Context *ctx) {
         bool has_luck        = fe5e_has_halfling_luck(atk.snap.fe_lck);
         const char *armor    = fe5e_armor_tier_name(fe5e_job_armor_tier(def.snap.class_id));
         uint8_t eff_match    = mods.eff_mask;
+        uint8_t req_wexp     = fe5e_weapon_effective_req_wexp(atk.snap.weapon_id, atk.snap.weapon_wexp);
         int32_t wpn_ench     = fe5e_weapon_enchant_bonus(atk.snap.weapon_wexp, atk.snap.weapon_might);
-        int32_t rank_atk     = fe5e_rank_atk_bonus(atk.snap.unit_weapon_wexp);
-        int32_t rank_dmg     = fe5e_rank_dmg_bonus(atk.snap.unit_weapon_wexp);
+        int32_t rank_atk     = fe5e_rank_atk_bonus_ex(atk.snap.unit_weapon_wexp, req_wexp);
+        int32_t rank_dmg     = fe5e_rank_dmg_bonus_ex(atk.snap.unit_weapon_wexp, req_wexp);
         int32_t armor_pierce = fe5e_effective_ac_pierce(eff_match);
         uint8_t crit_thr     = fe5e_effective_crit_threshold(&atk.snap);
         int32_t atk_bonus    = fe5e_compute_effective_attack_bonus(&atk.snap, &def.snap) + (int32_t)mods.wt_atk_mod + (int32_t)mods.elev_atk_mod;
@@ -1894,6 +1977,7 @@ void f_002F3AC0(Context *ctx) {
 
         int32_t bonus_hp = (vanilla_base > 0 && vanilla_base <= vanilla_max)
                          ? (vanilla_max - vanilla_base) : 0;
+        bonus_hp += (int32_t)fe5e_throw_global_tonic_bonus(unit_ptr, 0u);
         scaled_max = fe5e_scale_max_hp(vanilla_base > 0 ? vanilla_base : vanilla_max, cfg->hp_scale_pct) + bonus_hp;
         if (scaled_max > 80) scaled_max = 80;
     } else {
@@ -1911,6 +1995,23 @@ void f_002F3AC0(Context *ctx) {
         uint8_t cur_hp = 0;
         if (safe_read8(ctx, unit_ptr + 0x8Fu, &cur_hp) && cur_hp > (uint8_t)scaled_max && cur_hp <= 99u) {
             mem_write8(ctx, unit_ptr + 0x8Fu, (uint8_t)scaled_max);
+        }
+    }
+}
+
+/* Hook: f_002EDEF4 — Unit::GetStat(unit, stat_idx, flags)
+ * Adds half-strength thrown Stat Tonic bonuses (+1 Str..Res) whenever flags != 0
+ * (effective stat queries for Stat Sheet / combat) without affecting base stat cap checks (flags == 0). */
+void f_002EDEF4(Context *ctx) {
+    bool is_entry = (ctx->r[15] == 0x002EDEF4u);
+    uint32_t u = is_entry ? ctx->r[0] : 0u;
+    uint32_t si = is_entry ? ctx->r[1] : 0u;
+    uint32_t fl = is_entry ? ctx->r[2] : 0u;
+    __orig_f_002EDEF4(ctx);
+    if (is_entry && ctx->exit == EXIT_NONE && fl != 0u && si >= 1u && si <= 7u && u >= 0x00100000u) {
+        int8_t tb = fe5e_throw_global_tonic_bonus(u, (uint8_t)si);
+        if (tb > 0) {
+            ctx->r[0] = (uint32_t)((int32_t)ctx->r[0] + (int32_t)tb);
         }
     }
 }
@@ -1967,6 +2068,48 @@ void f_002B3510(Context *ctx) {
     int32_t vanilla_heal = (int32_t)ctx->r[0];
     ensure_5e_rng_seeded(unit_ptr ^ item_ptr ^ (uint32_t)vanilla_heal ^ caller_lr);
     int32_t rolled = fe5e_roll_heal_profile(&g_5e_rng, &hp);
+
+    /* If healing a BG3 Downed unit (sitting on 1 HP proxy = 0 HP), adjust by -1 so final HP == rolled! */
+    if (cfg->enable_5e_death_saves && fe5e_downed_count() > 0u) {
+        uint32_t mi = 0u, mind = 0u, pool = 0u;
+        if (safe_read32(ctx, 0x004D1120u, &mi) && mi >= 0x00100000u &&
+            safe_read32(ctx, mi + 0x0Cu, &mind) && mind >= 0x00100000u &&
+            safe_read32(ctx, 0x004D1104u, &pool) && pool >= 0x00100000u) {
+            uint8_t mid = 0u, tgt_slot = 0u;
+            safe_read8(ctx, mind + 0x07u, &mid);
+            safe_read8(ctx, mind + 0x09u, &tgt_slot);
+            if (mid == FE5E_MIND_STAFF && tgt_slot > 0u) {
+                uint32_t u = 0u;
+                safe_read32(ctx, pool + 0x00u, &u);
+                int guard = 0;
+                while (u >= 0x00100000u && guard++ < 128) {
+                    uint8_t sid = 0u;
+                    safe_read8(ctx, u + 0x8Cu, &sid);
+                    if (sid == tgt_slot) {
+                        if (fe5e_downed_is_downed(u)) {
+                            int32_t adj = fe5e_downed_adjust_heal_amount(u, rolled);
+                            fe5e_downed_clear(u);
+                            fe5e_actions_on_unit_revived(ctx, u);
+                            fe5e_hud_push_action_toast(
+                                u, "REVIVED! (BNS)", pack_rgba(0x50, 0xFF, 0x98, 0xFF), false
+                            );
+                            fe5e_log_cat(
+                                FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+                                "[5E DOWN] Unit 0x%08X revived by %s (+%d HP, proxy adj %d, BNS+MOV ready!)",
+                                u, hp.label, rolled, adj
+                            );
+                            rolled = adj;
+                        }
+                        break;
+                    }
+                    uint32_t next_u = 0u;
+                    if (!safe_read32(ctx, u + 0x0Cu, &next_u)) break;
+                    u = next_u;
+                }
+            }
+        }
+    }
+
     ctx->r[0] = (uint32_t)rolled;
 
     if (hp.is_full_heal) {
@@ -2129,6 +2272,7 @@ typedef struct ForecastSideUi5e {
     uint8_t              forge_crit;
     int32_t              rank_atk;
     int32_t              rank_dmg;
+    Fe5eWeaponRankTier   mastery_tier;
     int32_t              armor_pierce;
     int8_t               atk_aura_atk;
     int8_t               def_aura_ac;
@@ -2228,8 +2372,8 @@ static bool build_unit_status_snapshot(Context *ctx, uint32_t unit_ptr, Fe5eUnit
     uint32_t item_ptr = item_table + (uint32_t)eq_item_id * 0x38u;
     uint8_t wtype = 0xFFu;
     if (!safe_read8(ctx, item_ptr + 0x18u, &wtype)) return false;
-    if (wtype >= 5u && wtype != 6u && wtype != 7u) {
-        /* Staff (5) or consumable/non-weapon: let vanilla display "--" */
+    if (wtype >= 5u && wtype != 6u && wtype != 7u && wtype != 8u) {
+        /* Staff (5) or consumable/non-weapon (9+): let vanilla display "--"; keep Stones (6/7) & Monster Claws (8)! */
         return false;
     }
 
@@ -2293,11 +2437,11 @@ static bool build_unit_status_snapshot(Context *ctx, uint32_t unit_ptr, Fe5eUnit
 }
 
 static char wexp_to_rank_char(uint8_t wexp) {
-    if (wexp >= 91u) return 'A';
-    if (wexp >= 61u) return 'B';
-    if (wexp >= 36u) return 'C';
-    if (wexp >= 16u) return 'D';
-    if (wexp >= 1u)  return 'E';
+    if (wexp >= FE5E_WEXP_A) return 'A';
+    if (wexp >= FE5E_WEXP_B) return 'B';
+    if (wexp >= FE5E_WEXP_C) return 'C';
+    if (wexp >= FE5E_WEXP_D) return 'D';
+    if (wexp >= FE5E_WEXP_E) return 'E';
     return '-';
 }
 
@@ -2333,8 +2477,10 @@ static void populate_forecast_side_ui(
     out->forge_hit    = fe5e_forge_hit_bonus(atk.snap.forge_hit_pips);
     out->forge_dmg    = fe5e_forge_dmg_bonus(atk.snap.forge_mt_pips);
     out->forge_crit   = fe5e_forge_crit_bonus(atk.snap.forge_crit_pips);
-    out->rank_atk     = fe5e_rank_atk_bonus(atk.snap.unit_weapon_wexp);
-    out->rank_dmg     = fe5e_rank_dmg_bonus(atk.snap.unit_weapon_wexp);
+    uint8_t req_wexp  = fe5e_weapon_effective_req_wexp(atk.snap.weapon_id, atk.snap.weapon_wexp);
+    out->rank_atk     = fe5e_rank_atk_bonus_ex(atk.snap.unit_weapon_wexp, req_wexp);
+    out->rank_dmg     = fe5e_rank_dmg_bonus_ex(atk.snap.unit_weapon_wexp, req_wexp);
+    out->mastery_tier = fe5e_weapon_mastery_tier(atk.snap.unit_weapon_wexp, req_wexp);
     out->armor_pierce = fe5e_effective_ac_pierce(mods.eff_mask);
     out->atk_aura_atk  = atk.snap.aura_atk_mod;
     out->def_aura_ac   = def.snap.aura_ac_mod;
@@ -2428,6 +2574,355 @@ static uint8_t  g_bow_orig_min[256];
 static uint8_t  g_bow_orig_max[256];
 static bool     g_bow_is_bow[256];
 
+static uint32_t g_wexp_wld_base          = 0u;
+static uint32_t g_wexp_items_base        = 0u;
+static uint32_t g_wexp_jobs_base         = 0u;
+static uint32_t g_wexp_person_hdrs[4]    = { 0u, 0u, 0u, 0u };
+static uint32_t g_wexp_person_cnts[4]    = { 0u, 0u, 0u, 0u };
+static uint32_t g_wexp_person_hashes[4]  = { 0u, 0u, 0u, 0u };
+static uint32_t g_sup_person_hdr         = 0u;
+
+static uint32_t hash_person_table_wexp(Context *ctx, uint32_t pbase, uint32_t pcnt) {
+    uint32_t h = 2166136261u;
+    for (uint32_t i = 0u; i < pcnt; ++i) {
+        uint32_t pp = pbase + i * 0x238u;
+        for (uint32_t wt = 0u; wt < 6u; ++wt) {
+            uint8_t pw = 0u;
+            if (!safe_read8(ctx, pp + 0x3Eu + wt, &pw)) return 0u;
+            h ^= (uint32_t)pw;
+            h *= 16777619u;
+        }
+    }
+    return (h == 0u) ? 1u : h;
+}
+
+static bool fe5e_person_ptr_table_synced(uint32_t pp) {
+    if (pp < 0x00100000u) return false;
+    for (int s = 0; s < 4; ++s) {
+        if (g_wexp_person_hdrs[s] < 0x00100000u || g_wexp_person_cnts[s] == 0u) continue;
+        uint32_t pbase = g_wexp_person_hdrs[s] + 8u;
+        uint32_t pend  = pbase + g_wexp_person_cnts[s] * 0x238u;
+        if (pp >= pbase && pp < pend) return true;
+    }
+    return false;
+}
+
+/* Guarantee a unit's effective WEXP is never below its own patched PersonData+0x3E starting rank
+ * (heals already-recruited units in existing saves like Lon'qu C Sword as well as first-spawn units). */
+static void fe5e_enforce_unit_min_person_wexp(Context *ctx, uint32_t u) {
+    if (!ctx || u < 0x00100000u || g_wexp_jobs_base == 0u) return;
+    uint32_t pp = 0u, jp = 0u;
+    if (!safe_read32(ctx, u + 0x64u, &pp) || !fe5e_person_ptr_table_synced(pp)) return;
+    if (!safe_read32(ctx, u + 0x68u, &jp) || jp < 0x00100000u) return;
+
+    int fixed = 0;
+    for (uint32_t wt = 0u; wt < 6u; ++wt) {
+        uint8_t pw = 0u, jw = 0u, ub = 0u;
+        if (!safe_read8(ctx, pp + 0x3Eu + wt, &pw) || pw == 0u) continue;
+        if (!safe_read8(ctx, jp + 0x54u + wt, &jw)) continue;
+        if (!safe_read8(ctx, u + 0xBEu + wt, &ub)) continue;
+        if (jw > 0u) {
+            uint32_t eff = (uint32_t)jw + (uint32_t)ub;
+            if (eff < (uint32_t)pw && guest_span_writable(ctx, u + 0xBEu + wt, 1u)) {
+                mem_write8(ctx, u + 0xBEu + wt, (uint8_t)(pw - jw));
+                fixed++;
+            }
+        } else if (pw > 1u) {
+            uint8_t min_off = (uint8_t)(pw - 1u);
+            if (ub < min_off && guest_span_writable(ctx, u + 0xBEu + wt, 1u)) {
+                mem_write8(ctx, u + 0xBEu + wt, min_off);
+                fixed++;
+            }
+        }
+    }
+    if (fixed > 0) {
+        fe5e_log_cat(
+            FE5E_LVL_INFO, FE5E_CAT_CORE,
+            "[5E WEXP] Restored %d starting weapon rank(s) on unit 0x%08X to match PersonData+0x3E",
+            fixed, u
+        );
+    }
+}
+
+static void fe5e_enforce_all_units_min_person_wexp(Context *ctx) {
+    if (!ctx || g_wexp_jobs_base == 0u) return;
+    uint32_t pool_base = 0u;
+    if (!safe_read32(ctx, 0x004D1104u, &pool_base) || pool_base < 0x00100000u) return;
+    for (uint32_t fac = 0u; fac < 4u; ++fac) {
+        uint32_t u = 0u;
+        if (!safe_read32(ctx, pool_base + fac * 0x0Cu, &u)) continue;
+        int guard = 0;
+        while (u >= 0x00100000u && guard++ < 128) {
+            fe5e_enforce_unit_min_person_wexp(ctx, u);
+            uint32_t nxt = 0u;
+            if (!safe_read32(ctx, u + 0x0Cu, &nxt) || nxt == u) break;
+            u = nxt;
+        }
+    }
+}
+
+/*
+ * Patch Awakening's live RAM tables once per GameData load for:
+ *   1. Padded 201-WEXP Weapon Proficiency Track:
+ *        - WeaponLevelData (*0x004D0C18): { 166, 106, 56, 16, 1 } (A, B, C, D, E)
+ *        - ItemData + 0x1C (req_wexp for wtype 0..5): 1/16/36/61/91 -> 1/16/56/106/166
+ *        - JobData  + 0x54[0..5] (class starting WEXP): 1/16/36/61/91 -> 1/16/56/106/166
+ *        - PersonData[0..3] + 0x3E[0..5] (character starting WEXP): vanilla -> padded rank
+ *   2. 2x Support Requirement Nerf:
+ *        - PersonData + 0x88 + slot*8 + {4..7} (C/B/A/S thresholds): exact 2x points per rank
+ */
+static void fe5e_sync_wexp_and_support_tables_ex(Context *ctx, bool force_person_recheck, uint32_t hint_job_ptr) {
+    if (!ctx) return;
+    bool newly_synced_wexp = false;
+
+    /* 1a. Patch WeaponLevelData (*0x004D0C18, 5 bytes: [0]=A, [1]=B, [2]=C, [3]=D, [4]=E) */
+    uint32_t wld = 0u;
+    if (safe_read32(ctx, 0x004D0C18u, &wld) && wld >= 0x00100000u && wld != g_wexp_wld_base) {
+        uint8_t b0 = 0u, b4 = 0u;
+        if (safe_read8(ctx, wld + 0u, &b0) && safe_read8(ctx, wld + 4u, &b4) &&
+            b0 >= 80u && b4 == 1u && guest_span_writable(ctx, wld, 5u)) {
+            mem_write8(ctx, wld + 0u, FE5E_WEXP_A); /* 166 */
+            mem_write8(ctx, wld + 1u, FE5E_WEXP_B); /* 106 */
+            mem_write8(ctx, wld + 2u, FE5E_WEXP_C); /*  56 */
+            mem_write8(ctx, wld + 3u, FE5E_WEXP_D); /*  16 */
+            mem_write8(ctx, wld + 4u, FE5E_WEXP_E); /*   1 */
+            g_wexp_wld_base = wld;
+            fe5e_log_cat(
+                FE5E_LVL_INFO, FE5E_CAT_CORE,
+                "[5E WEXP] Patched WeaponLevelData @ 0x%08X (was A=%u -> E=1, D=16, D+=36, C=56, C+=81, B=106, B+=136, A=166, A+=201)",
+                wld, (unsigned)b0
+            );
+        }
+    }
+
+    /* 1b. Patch ItemData + 0x1C (required weapon rank WEXP for wtype 0..5) */
+    uint32_t tbl_ptr_addr = 0u, item_table = 0u;
+    if (safe_read32(ctx, 0x002F55ACu, &tbl_ptr_addr) && tbl_ptr_addr >= 0x00100000u &&
+        safe_read32(ctx, tbl_ptr_addr, &item_table) && item_table >= 0x004B6000u &&
+        item_table != g_wexp_items_base) {
+        int ipatched = 0;
+        for (uint32_t i = 0u; i < 220u; ++i) {
+            uint32_t ip = item_table + i * 0x38u;
+            uint8_t wtype = 0xFFu, req = 0u;
+            if (!safe_read8(ctx, ip + 0x18u, &wtype)) break;
+            if (wtype <= 5u && safe_read8(ctx, ip + 0x1Cu, &req) && req > 0u) {
+                uint8_t mapped = fe5e_remap_vanilla_wexp_threshold(req);
+                if (mapped != req && guest_span_writable(ctx, ip + 0x1Cu, 1u)) {
+                    mem_write8(ctx, ip + 0x1Cu, mapped);
+                    ipatched++;
+                }
+            }
+        }
+        g_wexp_items_base = item_table;
+        if (ipatched > 0) {
+            fe5e_log_cat(
+                FE5E_LVL_INFO, FE5E_CAT_CORE,
+                "[5E WEXP] Remapped %d ItemData req_wexp entries to padded 201-WEXP track",
+                ipatched
+            );
+        }
+    }
+
+    /* 1c. Patch JobData + 0x54[0..5] (class starting base WEXP so Great Knight B Lance stays B, etc.) */
+    if (g_wexp_jobs_base == 0u) {
+        uint32_t any_jp = (hint_job_ptr >= 0x00100000u) ? hint_job_ptr : 0u;
+        if (any_jp < 0x00100000u && g_status_unit_ptr >= 0x00100000u) {
+            safe_read32(ctx, g_status_unit_ptr + 0x68u, &any_jp);
+        }
+        if (any_jp < 0x00100000u) {
+            uint32_t pool_base = 0u;
+            if (safe_read32(ctx, 0x004D1104u, &pool_base) && pool_base >= 0x00100000u) {
+                for (uint32_t fac = 0u; fac < 4u && any_jp < 0x00100000u; ++fac) {
+                    uint32_t u = 0u;
+                    if (safe_read32(ctx, pool_base + fac * 0x0Cu, &u) && u >= 0x00100000u) {
+                        safe_read32(ctx, u + 0x68u, &any_jp);
+                    }
+                }
+            }
+        }
+        if (any_jp >= 0x00100000u) {
+            /* Walk backwards in 0x80 stride (max 83 jobs) to locate JobData[0] = JID_ロード男 */
+            uint32_t job_base = 0u;
+            for (uint32_t step = 0u; step < 84u; ++step) {
+                uint32_t cand = any_jp - step * 0x80u;
+                if (cand < 0x00100000u) break;
+                uint32_t jid_ptr = 0u;
+                if (!safe_read32(ctx, cand + 0x08u, &jid_ptr) || jid_ptr < 0x00100000u) continue;
+                char jid[20];
+                bool ok = true;
+                for (uint32_t k = 0u; k < sizeof(jid) - 1u; ++k) {
+                    uint8_t ch = 0u;
+                    if (!safe_read8(ctx, jid_ptr + k, &ch)) { ok = false; break; }
+                    jid[k] = (char)ch;
+                    if (ch == 0u) break;
+                }
+                jid[sizeof(jid) - 1u] = '\0';
+                if (ok && strcmp(jid, "JID_\x83\x8d\x81\x5b\x83\x68\x92\x6a") == 0) {
+                    job_base = cand;
+                    break;
+                }
+            }
+            if (job_base >= 0x00100000u) {
+                int jpatched = 0;
+                for (uint32_t j = 0u; j < 83u; ++j) {
+                    uint32_t jp = job_base + j * 0x80u;
+                    for (uint32_t wt = 0u; wt < 6u; ++wt) {
+                        uint8_t bw = 0u;
+                        if (safe_read8(ctx, jp + 0x54u + wt, &bw) && bw > 0u) {
+                            uint8_t mapped = fe5e_remap_vanilla_wexp_threshold(bw);
+                            if (mapped != bw && guest_span_writable(ctx, jp + 0x54u + wt, 1u)) {
+                                mem_write8(ctx, jp + 0x54u + wt, mapped);
+                                jpatched++;
+                            }
+                        }
+                    }
+                }
+                g_wexp_jobs_base = job_base;
+                newly_synced_wexp = true;
+                fe5e_log_cat(
+                    FE5E_LVL_INFO, FE5E_CAT_CORE,
+                    "[5E WEXP] Remapped %d JobData starting WEXP entries (JobData[0]=0x%08X)",
+                    jpatched, job_base
+                );
+            }
+        }
+    }
+
+    /* 1d. Patch PersonData[0..3] + 0x3E[0..5] (character starting weapon ranks across static.bin +
+     * chapter/DLC PersonData tables) so every recruit (Lon'qu C Sword, Frederick B Lance, Say'ri A, etc.)
+     * spawns with their exact original developer weapon rank and can wield their default weapons!
+     * Post-patch FNV-1a checksum guarantees chapter reloads at reused heap addresses re-patch cleanly
+     * while already-patched tables are NEVER double-patched. */
+    for (uint32_t slot = 0u; slot < 4u; ++slot) {
+        uint32_t phdr = 0u;
+        if (!safe_read32(ctx, 0x00502738u + slot * 4u, &phdr) || phdr < 0x00100000u) {
+            g_wexp_person_hdrs[slot]   = 0u;
+            g_wexp_person_cnts[slot]   = 0u;
+            g_wexp_person_hashes[slot] = 0u;
+            continue;
+        }
+        uint32_t pcnt = 0u;
+        if (!safe_read32(ctx, phdr + 4u, &pcnt) || pcnt == 0u || pcnt > 512u) continue;
+        uint32_t pbase = phdr + 8u;
+
+        bool same_meta = (phdr == g_wexp_person_hdrs[slot] && pcnt == g_wexp_person_cnts[slot]);
+        if (same_meta && !force_person_recheck) continue;
+        if (same_meta) {
+            uint32_t cur_h = hash_person_table_wexp(ctx, pbase, pcnt);
+            if (cur_h != 0u && cur_h == g_wexp_person_hashes[slot]) continue;
+        }
+
+        int ppatched = 0;
+        for (uint32_t i = 0u; i < pcnt; ++i) {
+            uint32_t pp = pbase + i * 0x238u;
+            for (uint32_t wt = 0u; wt < 6u; ++wt) {
+                uint8_t pw = 0u;
+                if (safe_read8(ctx, pp + 0x3Eu + wt, &pw) && pw > 0u) {
+                    uint8_t mapped = fe5e_remap_vanilla_person_wexp(pw);
+                    if (mapped != pw && guest_span_writable(ctx, pp + 0x3Eu + wt, 1u)) {
+                        mem_write8(ctx, pp + 0x3Eu + wt, mapped);
+                        ppatched++;
+                    }
+                }
+            }
+        }
+        g_wexp_person_hdrs[slot]   = phdr;
+        g_wexp_person_cnts[slot]   = pcnt;
+        g_wexp_person_hashes[slot] = hash_person_table_wexp(ctx, pbase, pcnt);
+        newly_synced_wexp = true;
+        if (ppatched > 0) {
+            fe5e_log_cat(
+                FE5E_LVL_INFO, FE5E_CAT_CORE,
+                "[5E WEXP] Remapped %d PersonData[%u] starting WEXP entries (%u characters @ 0x%08X)",
+                ppatched, slot, pcnt, phdr
+            );
+        }
+    }
+
+    if (newly_synced_wexp && g_wexp_jobs_base != 0u) {
+        fe5e_enforce_all_units_min_person_wexp(ctx);
+    }
+
+    /* 2. Patch PersonData Support thresholds (*0x00502738) for exact 2x Support pacing */
+    uint32_t person_hdr = 0u;
+    if (safe_read32(ctx, 0x00502738u, &person_hdr) && person_hdr >= 0x00100000u &&
+        person_hdr != g_sup_person_hdr) {
+        uint32_t pcnt = 0u;
+        if (safe_read32(ctx, person_hdr + 4u, &pcnt) && pcnt > 0u && pcnt <= 256u) {
+            int sp_patched = 0;
+            uint32_t pbase = person_hdr + 8u;
+            for (uint32_t i = 0u; i < pcnt; ++i) {
+                uint32_t pp = pbase + i * 0x238u;
+                for (uint32_t s = 0u; s < 52u; ++s) {
+                    uint32_t ent = pp + 0x88u + s * 8u;
+                    uint32_t pid_ptr = 0u;
+                    if (!safe_read32(ctx, ent, &pid_ptr) || pid_ptr == 0u) continue;
+                    for (int k = 0; k < 4; ++k) {
+                        uint8_t thr = 0u;
+                        if (safe_read8(ctx, ent + 4u + (uint32_t)k, &thr) && thr > 0u && thr < 99u) {
+                            uint8_t doubled = fe5e_double_support_threshold(thr, k);
+                            if (doubled != thr && guest_span_writable(ctx, ent + 4u + (uint32_t)k, 1u)) {
+                                mem_write8(ctx, ent + 4u + (uint32_t)k, doubled);
+                                sp_patched++;
+                            }
+                        }
+                    }
+                }
+            }
+            g_sup_person_hdr = person_hdr;
+            fe5e_log_cat(
+                FE5E_LVL_INFO, FE5E_CAT_CORE,
+                "[5E SUP] Doubled %d Support rank thresholds across %u PersonData entries (2x pacing)",
+                sp_patched, pcnt
+            );
+        }
+    }
+}
+
+static void fe5e_sync_wexp_and_support_tables(Context *ctx) {
+    fe5e_sync_wexp_and_support_tables_ex(ctx, false, 0u);
+}
+
+/* Yield-safe hooks on Unit::CreateFromDispos (f_002DD940) and Unit::InitFromPerson (f_002CF66C):
+ * guarantee PersonData+0x3E, JobData+0x54, and WeaponLevelData are synced BEFORE any new recruit,
+ * child, boss, or enemy computes Unit+0xBE, and verify min PersonData WEXP on exit! */
+static uint32_t g_dispos_init_unit = 0u;
+static uint32_t g_person_init_unit = 0u;
+
+void f_002DD940(Context *ctx) {
+    if (ctx->r[15] == 0x002DD940u) {
+        g_dispos_init_unit = ctx->r[0];
+        fe5e_sync_wexp_and_support_tables_ex(ctx, true, 0u);
+    }
+    __orig_f_002DD940(ctx);
+    if (ctx->exit == EXIT_NONE && g_dispos_init_unit >= 0x00100000u) {
+        uint32_t u = g_dispos_init_unit;
+        g_dispos_init_unit = 0u;
+        uint32_t jp = 0u;
+        if (g_wexp_jobs_base == 0u && safe_read32(ctx, u + 0x68u, &jp) && jp >= 0x00100000u) {
+            fe5e_sync_wexp_and_support_tables_ex(ctx, false, jp);
+        }
+        fe5e_enforce_unit_min_person_wexp(ctx, u);
+    }
+}
+
+void f_002CF66C(Context *ctx) {
+    if (ctx->r[15] == 0x002CF66Cu) {
+        g_person_init_unit = ctx->r[0];
+        fe5e_sync_wexp_and_support_tables_ex(ctx, true, 0u);
+    }
+    __orig_f_002CF66C(ctx);
+    if (ctx->exit == EXIT_NONE && g_person_init_unit >= 0x00100000u) {
+        uint32_t u = g_person_init_unit;
+        g_person_init_unit = 0u;
+        uint32_t jp = 0u;
+        if (g_wexp_jobs_base == 0u && safe_read32(ctx, u + 0x68u, &jp) && jp >= 0x00100000u) {
+            fe5e_sync_wexp_and_support_tables_ex(ctx, false, jp);
+        }
+        fe5e_enforce_unit_min_person_wexp(ctx, u);
+    }
+}
+
 /*
  * Patch Awakening's live ItemData table (*(*0x002F55AC), stride 0x38) so Bows (wtype == 3)
  * use BG3 tactical ranges:
@@ -2436,6 +2931,7 @@ static bool     g_bow_is_bow[256];
  * Hot-toggleable via `enable_5e_bow_range`; Tomes remain untouched for now.
  */
 void fe5e_sync_bow_ranges(Context *ctx) {
+    fe5e_sync_wexp_and_support_tables_ex(ctx, false, 0u);
     const Fe5eDebugConfig *cfg = fe5e_debug_get();
     int desired = (cfg && cfg->enable_5e_bow_range) ? 1 : 0;
 
@@ -2529,18 +3025,41 @@ void fe5e_sync_bow_ranges(Context *ctx) {
 }
 
 /* Capture displayed Unit* and panel proc for Bottom-Screen Unit Stat Sheet */
+static uint32_t g_status_hp_restore_unit = 0u;
+static uint8_t  g_status_hp_restore_val  = 0u;
+
 void f_001F1428(Context *ctx) {
     bool is_entry = (ctx->r[15] == 0x001F1428u);
     if (is_entry) {
-        fe5e_sync_bow_ranges(ctx);
+        g_status_hp_restore_unit = 0u;
         uint32_t obj = ctx->r[0];
         uint32_t uptr = 0;
         if (obj >= 0x00100000u && safe_read32(ctx, obj + 0x08u, &uptr) && uptr >= 0x00100000u) {
             g_status_unit_ptr = uptr;
             g_status_proc     = obj;
         }
+        fe5e_sync_bow_ranges(ctx);
+        if (uptr >= 0x00100000u) {
+            fe5e_enforce_unit_min_person_wexp(ctx, uptr);
+            /* Temporarily display true 0 HP so Bottom-Screen HP bar renders completely empty! */
+            if (fe5e_downed_is_downed(uptr) && guest_span_writable(ctx, uptr + 0x8Fu, 1u)) {
+                uint8_t cur_hp = 0u;
+                if (safe_read8(ctx, uptr + 0x8Fu, &cur_hp) && cur_hp > 0u) {
+                    g_status_hp_restore_unit = uptr;
+                    g_status_hp_restore_val  = cur_hp;
+                    mem_write8(ctx, uptr + 0x8Fu, 0u);
+                }
+            }
+        }
     }
     __orig_f_001F1428(ctx);
+    if (ctx->exit == EXIT_NONE && g_status_hp_restore_unit >= 0x00100000u) {
+        if (guest_span_writable(ctx, g_status_hp_restore_unit + 0x8Fu, 1u)) {
+            mem_write8(ctx, g_status_hp_restore_unit + 0x8Fu, g_status_hp_restore_val);
+        }
+        g_status_hp_restore_unit = 0u;
+        g_status_hp_restore_val  = 0u;
+    }
 }
 
 static uint32_t query_pairup_target_unit(Context *ctx) {
@@ -2746,6 +3265,27 @@ void f_001FE5B8(Context *ctx) {
              (unsigned)fe5e_dual_dc_to_pct(pu.dual_guard_dc));
     draw_native_text_shadow(ctx, false, lx, y, 0u, col_def, buf);
 
+    if (cfg->enable_5e_actions) {
+        Fe5ePairUpLeadCost pu_mode = FE5E_PAIRUP_COST_HALF_MOV;
+        bool lead_done = false;
+        float half_mov_m = 0.0f;
+        if (fe5e_actions_get_pairup_preview_cost(ctx, lead_ptr, partner_ptr, &pu_mode, &lead_done, &half_mov_m)) {
+            y += row_step;
+            uint32_t col_cost;
+            if (lead_done) {
+                snprintf(buf, sizeof(buf), "Lead: Done (0 cost)");
+                col_cost = pack_rgba(0xB8, 0xBC, 0xC8, 0xFF);
+            } else if (pu_mode == FE5E_PAIRUP_COST_BONUS) {
+                snprintf(buf, sizeof(buf), "Lead: -1 BNS (keeps Mov)");
+                col_cost = pack_rgba(0xFF, 0xB8, 0x52, 0xFF);
+            } else {
+                snprintf(buf, sizeof(buf), "Lead: -%.1fm (keeps BNS)", half_mov_m);
+                col_cost = pack_rgba(0x78, 0xDC, 0xFF, 0xFF);
+            }
+            draw_native_text_shadow(ctx, false, lx, y, 0u, col_cost, buf);
+        }
+    }
+
     call_font_set_style(ctx, prev_style);
 }
 
@@ -2815,7 +3355,10 @@ static void draw_top_forecast_5e_panel(Context *ctx, uint32_t z_bits, const Fore
                 ap += (size_t)snprintf(adv_r + ap, sizeof(adv_r) - ap, "%sWpn Tri", ap ? ", " : "");
             }
             if (fc->mods.breaker_adv) {
-                snprintf(adv_r + ap, sizeof(adv_r) - ap, "%sBreaker", ap ? ", " : "");
+                ap += (size_t)snprintf(adv_r + ap, sizeof(adv_r) - ap, "%sBreaker", ap ? ", " : "");
+            }
+            if (fc->mods.downed_adv) {
+                snprintf(adv_r + ap, sizeof(adv_r) - ap, "%sDowned", ap ? ", " : "");
             }
             if (fc->mods.threatened_disadv) {
                 dp_pos += (size_t)snprintf(dis_r + dp_pos, sizeof(dis_r) - dp_pos, "Threatened");
@@ -2827,7 +3370,11 @@ static void draw_top_forecast_5e_panel(Context *ctx, uint32_t z_bits, const Fore
                 snprintf(dis_r + dp_pos, sizeof(dis_r) - dp_pos, "%sEnemy Breaker", dp_pos ? ", " : "");
             }
 
-            if (fc->mode == FE5E_ROLL_ADVANTAGE) {
+            if (fc->mods.downed_adv) {
+                snprintf(buf, sizeof(buf), "Coup-de-Grace (Downed)");
+                draw_native_text_shadow(ctx, true, rx, y, z_bits, col_good, buf);
+                y += row_step;
+            } else if (fc->mode == FE5E_ROLL_ADVANTAGE) {
                 if (adv_r[0]) snprintf(buf, sizeof(buf), "Advantage (%s)", adv_r);
                 else          snprintf(buf, sizeof(buf), "Advantage");
                 draw_native_text_shadow(ctx, true, rx, y, z_bits, col_good, buf);
@@ -2944,19 +3491,19 @@ static void draw_top_forecast_5e_panel(Context *ctx, uint32_t z_bits, const Fore
         }
     }
 
-    /* Weapon Rank Bonus */
+    /* Weapon Rank '+' Mastery Bonus (Tier-Matched 5e Proficiency) */
     if (fc->rank_atk > 0 || fc->rank_dmg > 0) {
-        char rc = wexp_to_rank_char(fc->unit_wexp);
+        const char *rlbl = fe5e_rank_tier_label(fc->mastery_tier);
         if (fc->rank_atk > 0 && fc->rank_dmg > 0) {
             if (fc->rank_atk == fc->rank_dmg) {
-                snprintf(buf, sizeof(buf), "Rank %c Bonus: +%d Hit/Dmg", rc, (int)fc->rank_atk);
+                snprintf(buf, sizeof(buf), "Rank %s Mastery: +%d Hit/Dmg", rlbl, (int)fc->rank_atk);
             } else {
-                snprintf(buf, sizeof(buf), "Rank %c Bonus: +%d Hit +%d Dmg", rc, (int)fc->rank_atk, (int)fc->rank_dmg);
+                snprintf(buf, sizeof(buf), "Rank %s Mastery: +%d Hit +%d Dmg", rlbl, (int)fc->rank_atk, (int)fc->rank_dmg);
             }
         } else if (fc->rank_atk > 0) {
-            snprintf(buf, sizeof(buf), "Rank %c Bonus: +%d Hit", rc, (int)fc->rank_atk);
+            snprintf(buf, sizeof(buf), "Rank %s Mastery: +%d Hit", rlbl, (int)fc->rank_atk);
         } else {
-            snprintf(buf, sizeof(buf), "Rank %c Bonus: +%d Dmg", rc, (int)fc->rank_dmg);
+            snprintf(buf, sizeof(buf), "Rank %s Mastery: +%d Dmg", rlbl, (int)fc->rank_dmg);
         }
         draw_native_text_shadow(ctx, true, rx, y, z_bits, col_cyan, buf);
         y += row_step;
@@ -3205,6 +3752,14 @@ void f_002E0818(Context *ctx) {
             g_pending_fc.active = false;
             ctx->r[15] = caller_lr;
             return;
+        } else if (caller_lr == LR_STATUS_CUR_HP && g_status_unit_ptr >= 0x00100000u &&
+                   fe5e_downed_is_downed(g_status_unit_ptr)) {
+            /* BG3 Downed 1 HP Proxy Illusion: display 0 HP in crimson on bottom-screen Stat Sheet! */
+            uint32_t crim = pack_rgba(0xE0, 0x28, 0x20, 0xFF);
+            draw_native_text(ctx, true, x, y, z_bits, crim, "0");
+            g_pending_fc.active = false;
+            ctx->r[15] = caller_lr;
+            return;
         } else if (caller_lr == LR_STATUS_ATK && g_status_unit_ptr >= 0x00100000u) {
             /* Bottom-Screen Unit Stat Sheet Atk: equipped weapon dice (auto-fits 4-char "1d10"/"1d12" in UI_S) */
             Fe5eUnitSnapshot snap;
@@ -3332,9 +3887,9 @@ void f_002E0818(Context *ctx) {
             }
             /* Relabel baked "Hit" -> "Bns" and "Avo" -> "AC" synchronously inside LR_STATUS_AVO
              * (runs on 100% of frames for armed & unarmed Player/Ally/Enemy units with zero flicker!) */
+            float bx = x - 249.0f;
+            float by = y - 60.0f;
             {
-                float bx = x - 249.0f;
-                float by = y - 60.0f;
                 uint32_t bx_u = 0, by_u = 0;
                 if (g_status_proc >= 0x00100000u &&
                     safe_read32(ctx, g_status_proc + 0x128u, &bx_u) &&
@@ -3366,9 +3921,22 @@ void f_002E0818(Context *ctx) {
             if (cfg->enable_camp_catchup_exp && is_outside_active_battle(ctx)) {
                 int disp_target = 0;
                 if (is_unit_camp_trainable(ctx, g_status_unit_ptr, &disp_target, NULL)) {
-                    char tag[32];
-                    snprintf(tag, sizeof(tag), "[Y]LvUp->%d", disp_target);
-                    draw_native_text(ctx, true, x + 4.0f, y + 17.0f, z_bits, pack_rgba(0xB8, 0x56, 0x00, 0xFF), tag);
+                    const char *line1 = "Press [Y]: Level Up";
+                    char line2[32];
+                    snprintf(line2, sizeof(line2), "Train to Lv. %d", disp_target);
+
+                    uint32_t prev_style = call_font_get_style(ctx);
+                    call_font_set_style(ctx, 3u); /* Font::SetStyle(3 = UI_S, matches BG3 Action HUD) */
+                    /* Inventory box starts at bx+101 and skill icons start at bx+224 (123px clear span).
+                     * Centering at cx = bx+156 places Line 1 (~108px) at [102..210] and Line 2 (~80px)
+                     * at [116..196] — strictly under Inventory with 14px+ clearance from skills & ranks! */
+                    int w1 = measure_native_text(ctx, line1);
+                    int w2 = measure_native_text(ctx, line2);
+                    float cx = bx + 156.0f;
+                    uint32_t col_green = pack_rgba(0x34, 0xE6, 0x72, 0xFF);
+                    draw_native_text_shadow(ctx, false, cx - (float)w1 * 0.5f, by + 195.0f, z_bits, col_green, line1);
+                    draw_native_text_shadow(ctx, false, cx - (float)w2 * 0.5f, by + 209.0f, z_bits, col_green, line2);
+                    call_font_set_style(ctx, prev_style);
                 }
             }
             g_pending_fc.active = false;
@@ -3462,17 +4030,92 @@ int fe5e_status_tooltip_slot_for_key(const char *key) {
     if (strcmp(key, "MID_H_INFO_\215\113\211\136") == 0) return 9;  /* Lck */
     if (strcmp(key, "MID_H_INFO_\216\347\224\365") == 0) return 10; /* Def */
     if (strcmp(key, "MID_H_INFO_\226\202\226\150") == 0) return 11; /* Res */
+    if (strcmp(key, "MID_H_INFO_\214\225") == 0)         return 12; /* Sword */
+    if (strcmp(key, "MID_H_INFO_\221\204") == 0)         return 13; /* Lance */
+    if (strcmp(key, "MID_H_INFO_\225\200") == 0)         return 14; /* Axe */
+    if (strcmp(key, "MID_H_INFO_\213|") == 0)            return 15; /* Bow */
+    if (strcmp(key, "MID_H_INFO_\226\202\223\271\217\221") == 0) return 16; /* Tome */
+    if (strcmp(key, "MID_H_INFO_\217\361") == 0)         return 17; /* Staff */
     return -1;
 }
 
 /*
- * Live 5e Tooltip Breakdown for Bottom-Screen Unit Stat Sheet (slots 0..11).
- * Slots 0..4 are live per-unit combat/move breakdowns refreshed in-place inside LR_STATUS_AVO;
- * slots 5..11 replace all 7 base-stat help strings (Str/Mag/Skl/Spd/Lck/Def/Res) with exact 5e rules.
+ * Live 5e Tooltip Breakdown for Bottom-Screen Unit Stat Sheet (slots 0..17).
+ * Slots 0..4 are live per-unit combat/move breakdowns; slots 5..11 are 5e base stats;
+ * slots 12..17 are live Weapon Proficiency '+' sub-tier mastery descriptions.
  */
 bool fe5e_format_status_tooltip_slot(Context *ctx, int slot_id, char *out, uint32_t out_sz) {
-    if (!ctx || !out || out_sz < 48u || slot_id < 0 || slot_id > 11) return false;
+    if (!ctx || !out || out_sz < 48u || slot_id < 0 || slot_id > 17) return false;
     const Fe5eDebugConfig *cfg = fe5e_debug_get();
+
+    if (slot_id >= 12 && slot_id <= 17) {
+        static const char *const wnames[6] = { "Sword", "Lance", "Axe", "Bow", "Tome", "Staff" };
+        int wt = slot_id - 12;
+        const char *wn = wnames[wt];
+        if (g_status_unit_ptr < 0x00100000u) {
+            snprintf(out, out_sz, "%s Mastery: '+' sub-tiers grant\nbonus Hit/Dmg for matching rank.", wn);
+            return true;
+        }
+        uint8_t wexp = read_effective_weapon_wexp(ctx, g_status_unit_ptr, (uint8_t)wt);
+        if (wexp == 0u) {
+            snprintf(out, out_sz, "%s Rank: --\nThis class cannot use %ss.", wn, wn);
+            return true;
+        }
+        Fe5eWeaponRankTier r = fe5e_wexp_to_rank_tier(wexp);
+        const char *rname = fe5e_rank_tier_label(r);
+        if (wt == 5) {
+            /* Staves unlock higher healing/utility tiers rather than attack/damage mastery */
+            static const uint8_t next_tbl[10] = {
+                FE5E_WEXP_E, FE5E_WEXP_D, FE5E_WEXP_D_PLUS, FE5E_WEXP_C, FE5E_WEXP_C_PLUS,
+                FE5E_WEXP_B, FE5E_WEXP_B_PLUS, FE5E_WEXP_A, FE5E_WEXP_MAX_A_PLUS, 0u
+            };
+            uint8_t next_t = ((int)r >= 0 && (int)r < 10) ? next_tbl[(int)r] : 0u;
+            if (next_t == 0u) {
+                snprintf(out, out_sz, "Staff Mastery: A+ (MAX)\nCan wield all Healing & Utility staves.");
+            } else {
+                snprintf(out, out_sz, "Staff Rank: %s (%u/%u WEXP)\nUnlocks higher Healing & Utility staves.",
+                         rname, (unsigned)wexp, (unsigned)next_t);
+            }
+            return true;
+        }
+        switch (r) {
+            case FE5E_WRANK_A_PLUS:
+                snprintf(out, out_sz, "%s Mastery: A+ (MAX)\nBuff: +1 Hit, +3 Dmg.", wn);
+                return true;
+            case FE5E_WRANK_A:
+                snprintf(out, out_sz, "%s Rank: A (%u/%u WEXP to A+)\nA+ Buff: +1 Hit, +3 Dmg.",
+                         wn, (unsigned)wexp, (unsigned)FE5E_WEXP_MAX_A_PLUS);
+                return true;
+            case FE5E_WRANK_B_PLUS:
+                snprintf(out, out_sz, "%s Mastery: B+ (%u/%u WEXP to A)\nBuff: +1 Hit, +2 Dmg.",
+                         wn, (unsigned)wexp, (unsigned)FE5E_WEXP_A);
+                return true;
+            case FE5E_WRANK_B:
+                snprintf(out, out_sz, "%s Rank: B (%u/%u WEXP to B+)\nB+ Buff: +1 Hit, +2 Dmg.",
+                         wn, (unsigned)wexp, (unsigned)FE5E_WEXP_B_PLUS);
+                return true;
+            case FE5E_WRANK_C_PLUS:
+                snprintf(out, out_sz, "%s Mastery: C+ (%u/%u WEXP to B)\nBuff: +2 Dmg.",
+                         wn, (unsigned)wexp, (unsigned)FE5E_WEXP_B);
+                return true;
+            case FE5E_WRANK_C:
+                snprintf(out, out_sz, "%s Rank: C (%u/%u WEXP to C+)\nC+ Buff: +2 Dmg.",
+                         wn, (unsigned)wexp, (unsigned)FE5E_WEXP_C_PLUS);
+                return true;
+            case FE5E_WRANK_D_PLUS:
+                snprintf(out, out_sz, "%s Mastery: D+ (%u/%u WEXP to C)\nBuff: +1 Dmg.",
+                         wn, (unsigned)wexp, (unsigned)FE5E_WEXP_C);
+                return true;
+            case FE5E_WRANK_D:
+                snprintf(out, out_sz, "%s Rank: D (%u/%u WEXP to D+)\nD+ Buff: +1 Dmg.",
+                         wn, (unsigned)wexp, (unsigned)FE5E_WEXP_D_PLUS);
+                return true;
+            default:
+                snprintf(out, out_sz, "%s Rank: E (%u/%u WEXP to D)\nCan equip E-rank %ss.",
+                         wn, (unsigned)wexp, (unsigned)FE5E_WEXP_D, wn);
+                return true;
+        }
+    }
 
     switch (slot_id) {
         case 5:
@@ -3637,7 +4280,9 @@ bool fe5e_format_status_tooltip_slot(Context *ctx, int slot_id, char *out, uint3
         int32_t smod  = fe5e_stat_to_mod(pstat);
         int32_t ench  = fe5e_weapon_enchant_bonus(snap.weapon_wexp, snap.weapon_might);
         int32_t fdmg  = fe5e_forge_dmg_bonus(snap.forge_mt_pips);
-        int32_t rdmg  = fe5e_rank_dmg_bonus(snap.unit_weapon_wexp);
+        uint8_t req_w = fe5e_weapon_effective_req_wexp(snap.weapon_id, snap.weapon_wexp);
+        int32_t rdmg  = fe5e_rank_dmg_bonus_ex(snap.unit_weapon_wexp, req_w);
+        Fe5eWeaponRankTier mt = fe5e_weapon_mastery_tier(snap.unit_weapon_wexp, req_w);
         const char *slbl = (snap.is_magic || (dp.weapon_props & FE5E_WPROP_MAGIC)) ? "MAG"
                          : used_dex ? "DEX" : "STR";
 
@@ -3652,8 +4297,8 @@ bool fe5e_format_status_tooltip_slot(Context *ctx, int slot_id, char *out, uint3
         if (fdmg > 0 && pos + 12u < out_sz) {
             pos += (uint32_t)snprintf(out + pos, out_sz - pos, ", Forge +%d", (int)fdmg);
         }
-        if (rdmg > 0 && pos + 11u < out_sz) {
-            pos += (uint32_t)snprintf(out + pos, out_sz - pos, ", Rank +%d", (int)rdmg);
+        if (rdmg > 0 && pos + 14u < out_sz) {
+            pos += (uint32_t)snprintf(out + pos, out_sz - pos, ", %s +%d", fe5e_rank_tier_label(mt), (int)rdmg);
         }
         if (pu.active && pu.dmg_dice_count > 0 && pos + 12u < out_sz) {
             pos += (uint32_t)snprintf(out + pos, out_sz - pos, ", Pair +%ud%u",
@@ -3702,7 +4347,9 @@ bool fe5e_format_status_tooltip_slot(Context *ctx, int slot_id, char *out, uint3
         int32_t ench  = fe5e_weapon_enchant_bonus(snap.weapon_wexp, snap.weapon_might)
                       + fe5e_weapon_acc_bonus(snap.weapon_id);
         int32_t fhit  = fe5e_forge_hit_bonus(snap.forge_hit_pips);
-        int32_t ratk  = fe5e_rank_atk_bonus(snap.unit_weapon_wexp);
+        uint8_t req_w = fe5e_weapon_effective_req_wexp(snap.weapon_id, snap.weapon_wexp);
+        int32_t ratk  = fe5e_rank_atk_bonus_ex(snap.unit_weapon_wexp, req_w);
+        Fe5eWeaponRankTier mt = fe5e_weapon_mastery_tier(snap.unit_weapon_wexp, req_w);
         const char *slbl = (snap.is_magic || (dp.weapon_props & FE5E_WPROP_MAGIC)) ? "MAG"
                          : used_dex ? "DEX" : "STR";
         uint32_t pos;
@@ -3722,8 +4369,8 @@ bool fe5e_format_status_tooltip_slot(Context *ctx, int slot_id, char *out, uint3
         if (fhit > 0 && pos + 12u < out_sz) {
             pos += (uint32_t)snprintf(out + pos, out_sz - pos, ", Forge +%d", (int)fhit);
         }
-        if (ratk > 0 && pos + 11u < out_sz) {
-            pos += (uint32_t)snprintf(out + pos, out_sz - pos, ", Rank +%d", (int)ratk);
+        if (ratk > 0 && pos + 14u < out_sz) {
+            pos += (uint32_t)snprintf(out + pos, out_sz - pos, ", %s +%d", fe5e_rank_tier_label(mt), (int)ratk);
         }
         if (pu.active && pu.atk_bonus > 0 && pos + 12u < out_sz) {
             pos += (uint32_t)snprintf(out + pos, out_sz - pos, ", Pair +%d", (int)pu.atk_bonus);
@@ -4140,26 +4787,77 @@ void f_0026BCE0(Context *ctx) {
     }
 }
 
+/* Patch the BattleCalc strike event node just appended by f_002681E0 / f_002687E0
+ * whenever a lethal hit knocked an upright Player unit into BG3 Downed state:
+ *   - Writes TRUE rolled damage to event+0x28+def_side*4 (fixes "No Damage!" at 1 HP & clamped damage!)
+ *   - Writes visual hp_after = 0 to event+0x38+def_side*4 so Battle HP Bar drains completely empty!
+ *   - Sets hit_dealt_dmg flag even when clamped_dmg == 0 (1 HP -> Downed).
+ * Internal calc->hp[def_side] stays 1 so Awakening emits NO 0x0B DIE opcode (no death quote/vanish),
+ * and f_0019757C restores Unit+0x8F = 1 proxy cleanly right when battle ends! */
+static void patch_downed_strike_event_node(Context *ctx, uint32_t calc_ptr, uint32_t side_idx, int32_t raw_dmg) {
+    if (calc_ptr < 0x00100000u || raw_dmg < 1) return;
+    uint32_t tail = 0u;
+    if (!safe_read32(ctx, calc_ptr + 0x38u, &tail) || tail < 0x00100000u) return;
+    uint8_t ev_type = 0u;
+    if (!safe_read8(ctx, tail + 0x04u, &ev_type) || ev_type != 1u) return;
+
+    uint32_t def_side = 1u - (side_idx & 1u);
+    if (guest_span_writable(ctx, tail + 0x28u + def_side * 4u, 4u)) {
+        mem_write32(ctx, tail + 0x28u + def_side * 4u, (uint32_t)raw_dmg);
+    }
+    if (guest_span_writable(ctx, tail + 0x38u + def_side * 4u, 4u)) {
+        mem_write32(ctx, tail + 0x38u + def_side * 4u, 0u);
+    }
+    uint32_t fl_addr = calc_ptr + 0x2Cu + side_idx * 2u;
+    uint8_t sfl_lo = 0u;
+    if (safe_read8(ctx, fl_addr, &sfl_lo) && guest_span_writable(ctx, fl_addr, 1u)) {
+        mem_write8(ctx, fl_addr, (uint8_t)(sfl_lo | 1u));
+    }
+}
+
 /* ============================================================================
  * Hook 4: f_002681E0 — BattleCalc::ResolveStrikeSimple(calc, side_idx)
  * ============================================================================ */
 void f_002681E0(Context *ctx) {
     bool is_entry = (ctx->r[15] == 0x002681E0u);
-    uint32_t calc_ptr = 0, side_idx = 0;
-    uint32_t hp0_before = 0, hp1_before = 0;
+    static uint32_t s_calc_ptr = 0, s_side_idx = 0;
+    static uint32_t s_hp0_before = 0, s_hp1_before = 0;
+    static uint32_t s_def_unit = 0;
     const Fe5eDebugConfig *cfg = fe5e_debug_get();
 
     if (is_entry) {
         fe5e_debug_poll();
         cfg = fe5e_debug_get();
-        calc_ptr = ctx->r[0];
-        side_idx = ctx->r[1];
-        safe_read32(ctx, calc_ptr + 0x0Cu, &hp0_before);
-        safe_read32(ctx, calc_ptr + 0x10u, &hp1_before);
+        s_calc_ptr = ctx->r[0];
+        s_side_idx = ctx->r[1];
+        s_hp0_before = 0u; s_hp1_before = 0u; s_def_unit = 0u;
+        safe_read32(ctx, s_calc_ptr + 0x0Cu, &s_hp0_before);
+        safe_read32(ctx, s_calc_ptr + 0x10u, &s_hp1_before);
+
+        uint32_t info_ptr = 0u, atk_u = 0u, def_u = 0u;
+        uint32_t a_idx = (s_side_idx & 1u);
+        uint32_t d_idx = 1u - a_idx;
+        if (safe_read32(ctx, s_calc_ptr + 0x00u, &info_ptr) && info_ptr >= 0x00100000u) {
+            safe_read32(ctx, info_ptr + a_idx * 0xBCu, &atk_u);
+            safe_read32(ctx, info_ptr + d_idx * 0xBCu, &def_u);
+        }
+        s_def_unit = def_u;
+
+        /* Unconscious units cannot strike/counterattack; skip same-exchange follow-ups on newly Downed unit */
+        if (cfg->enable_5e_death_saves) {
+            if (fe5e_downed_is_downed(atk_u) ||
+                (s_calc_ptr == g_downed_calc_ptr && def_u != 0u && def_u == g_downed_calc_unit)) {
+                ctx->r[0]  = 0u;
+                ctx->r[15] = ctx->r[14];
+                return;
+            }
+        }
 
         memset(&g_strike, 0, sizeof(g_strike));
         g_strike.active        = (cfg->enable_5e_attack_rolls != 0);
-        g_strike.side_idx      = side_idx;
+        g_strike.side_idx      = s_side_idx;
+        g_strike.calc_ptr      = s_calc_ptr;
+        g_strike.def_calc_hp   = (d_idx == 0u) ? (int32_t)s_hp0_before : (int32_t)s_hp1_before;
         g_strike.skill_id      = 0u;
         g_strike.is_dual_guard = false;
 
@@ -4167,12 +4865,12 @@ void f_002681E0(Context *ctx) {
             fe5e_log_cat(
                 FE5E_LVL_INFO, FE5E_CAT_COMBAT,
                 "==> ResolveStrikeSimple(calc=0x%08X, side=%u) | HP before: side0=%u side1=%u",
-                calc_ptr, side_idx, hp0_before, hp1_before
+                s_calc_ptr, s_side_idx, s_hp0_before, s_hp1_before
             );
             fe5e_trace_json(
                 FE5E_CAT_COMBAT, "strike_simple_enter",
                 "\"calc\":\"0x%08X\",\"side\":%u,\"hp0\":%u,\"hp1\":%u",
-                calc_ptr, side_idx, hp0_before, hp1_before
+                s_calc_ptr, s_side_idx, s_hp0_before, s_hp1_before
             );
         }
         fe5e_combat_scope_push();
@@ -4181,27 +4879,41 @@ void f_002681E0(Context *ctx) {
     __orig_f_002681E0(ctx);
 
     if (is_entry) {
+        bool was_downed_clamped = g_strike.downed_clamped;
+        int32_t downed_raw_dmg  = g_strike.downed_raw_dmg;
         g_strike.active = false;
         g_strike.has_sides = false;
         g_strike.rolled = false;
+        g_strike.downed_clamped = false;
         fe5e_combat_scope_pop();
-        if (ctx->exit == EXIT_NONE && cfg->trace_strikes) {
+        if (ctx->exit == EXIT_NONE) {
+            if (was_downed_clamped) {
+                patch_downed_strike_event_node(ctx, s_calc_ptr, s_side_idx, downed_raw_dmg);
+            }
             uint32_t hp0_after = 0, hp1_after = 0;
-            safe_read32(ctx, calc_ptr + 0x0Cu, &hp0_after);
-            safe_read32(ctx, calc_ptr + 0x10u, &hp1_after);
-            fe5e_log_cat(
-                FE5E_LVL_INFO, FE5E_CAT_COMBAT,
-                "<== ResolveStrikeSimple(side=%u) ret=%u | HP after: side0=%u(%+d) side1=%u(%+d)",
-                side_idx, ctx->r[0],
-                hp0_after, (int32_t)hp0_after - (int32_t)hp0_before,
-                hp1_after, (int32_t)hp1_after - (int32_t)hp1_before
-            );
-            fe5e_trace_json(
-                FE5E_CAT_COMBAT, "strike_simple_exit",
-                "\"calc\":\"0x%08X\",\"side\":%u,\"ret\":%u,\"hp0_before\":%u,\"hp0_after\":%u,"
-                "\"hp1_before\":%u,\"hp1_after\":%u",
-                calc_ptr, side_idx, ctx->r[0], hp0_before, hp0_after, hp1_before, hp1_after
-            );
+            safe_read32(ctx, s_calc_ptr + 0x0Cu, &hp0_after);
+            safe_read32(ctx, s_calc_ptr + 0x10u, &hp1_after);
+            uint32_t def_hp_after = ((s_side_idx & 1u) == 0u) ? hp1_after : hp0_after;
+            if (def_hp_after == 0u && s_def_unit >= 0x00100000u && fe5e_downed_is_downed(s_def_unit)) {
+                fe5e_downed_clear(s_def_unit);
+                fe5e_log_cat(FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+                    "[5E DOWN] Coup-de-grace killed Downed unit 0x%08X!", s_def_unit);
+            }
+            if (cfg->trace_strikes) {
+                fe5e_log_cat(
+                    FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+                    "<== ResolveStrikeSimple(side=%u) ret=%u | HP after: side0=%u(%+d) side1=%u(%+d)",
+                    s_side_idx, ctx->r[0],
+                    hp0_after, (int32_t)hp0_after - (int32_t)s_hp0_before,
+                    hp1_after, (int32_t)hp1_after - (int32_t)s_hp1_before
+                );
+                fe5e_trace_json(
+                    FE5E_CAT_COMBAT, "strike_simple_exit",
+                    "\"calc\":\"0x%08X\",\"side\":%u,\"ret\":%u,\"hp0_before\":%u,\"hp0_after\":%u,"
+                    "\"hp1_before\":%u,\"hp1_after\":%u",
+                    s_calc_ptr, s_side_idx, ctx->r[0], s_hp0_before, hp0_after, s_hp1_before, hp1_after
+                );
+            }
         }
     }
 }
@@ -4211,21 +4923,43 @@ void f_002681E0(Context *ctx) {
  * ============================================================================ */
 void f_002687E0(Context *ctx) {
     bool is_entry = (ctx->r[15] == 0x002687E0u);
-    uint32_t calc_ptr = 0, side_idx = 0;
-    uint32_t hp0_before = 0, hp1_before = 0;
+    static uint32_t s_calc_ptr = 0, s_side_idx = 0;
+    static uint32_t s_hp0_before = 0, s_hp1_before = 0;
+    static uint32_t s_def_unit = 0;
     const Fe5eDebugConfig *cfg = fe5e_debug_get();
 
     if (is_entry) {
         fe5e_debug_poll();
         cfg = fe5e_debug_get();
-        calc_ptr = ctx->r[0];
-        side_idx = ctx->r[1];
-        safe_read32(ctx, calc_ptr + 0x0Cu, &hp0_before);
-        safe_read32(ctx, calc_ptr + 0x10u, &hp1_before);
+        s_calc_ptr = ctx->r[0];
+        s_side_idx = ctx->r[1];
+        s_hp0_before = 0u; s_hp1_before = 0u; s_def_unit = 0u;
+        safe_read32(ctx, s_calc_ptr + 0x0Cu, &s_hp0_before);
+        safe_read32(ctx, s_calc_ptr + 0x10u, &s_hp1_before);
+
+        uint32_t info_ptr = 0u, atk_u = 0u, def_u = 0u;
+        uint32_t a_idx = (s_side_idx & 1u);
+        uint32_t d_idx = 1u - a_idx;
+        if (safe_read32(ctx, s_calc_ptr + 0x00u, &info_ptr) && info_ptr >= 0x00100000u) {
+            safe_read32(ctx, info_ptr + a_idx * 0xBCu, &atk_u);
+            safe_read32(ctx, info_ptr + d_idx * 0xBCu, &def_u);
+        }
+        s_def_unit = def_u;
+
+        if (cfg->enable_5e_death_saves) {
+            if (fe5e_downed_is_downed(atk_u) ||
+                (s_calc_ptr == g_downed_calc_ptr && def_u != 0u && def_u == g_downed_calc_unit)) {
+                ctx->r[0]  = 0u;
+                ctx->r[15] = ctx->r[14];
+                return;
+            }
+        }
 
         memset(&g_strike, 0, sizeof(g_strike));
         g_strike.active        = (cfg->enable_5e_attack_rolls != 0);
-        g_strike.side_idx      = side_idx;
+        g_strike.side_idx      = s_side_idx;
+        g_strike.calc_ptr      = s_calc_ptr;
+        g_strike.def_calc_hp   = (d_idx == 0u) ? (int32_t)s_hp0_before : (int32_t)s_hp1_before;
         g_strike.skill_id      = ctx->r[2];
         g_strike.is_dual_guard = (ctx->r[3] != 0);
 
@@ -4233,12 +4967,12 @@ void f_002687E0(Context *ctx) {
             fe5e_log_cat(
                 FE5E_LVL_INFO, FE5E_CAT_COMBAT,
                 "==> ResolveStrikeMain(calc=0x%08X, side=%u) | HP before: side0=%u side1=%u",
-                calc_ptr, side_idx, hp0_before, hp1_before
+                s_calc_ptr, s_side_idx, s_hp0_before, s_hp1_before
             );
             fe5e_trace_json(
                 FE5E_CAT_COMBAT, "strike_main_enter",
                 "\"calc\":\"0x%08X\",\"side\":%u,\"hp0\":%u,\"hp1\":%u",
-                calc_ptr, side_idx, hp0_before, hp1_before
+                s_calc_ptr, s_side_idx, s_hp0_before, s_hp1_before
             );
         }
         fe5e_combat_scope_push();
@@ -4247,27 +4981,41 @@ void f_002687E0(Context *ctx) {
     __orig_f_002687E0(ctx);
 
     if (is_entry) {
+        bool was_downed_clamped = g_strike.downed_clamped;
+        int32_t downed_raw_dmg  = g_strike.downed_raw_dmg;
         g_strike.active = false;
         g_strike.has_sides = false;
         g_strike.rolled = false;
+        g_strike.downed_clamped = false;
         fe5e_combat_scope_pop();
-        if (ctx->exit == EXIT_NONE && cfg->trace_strikes) {
+        if (ctx->exit == EXIT_NONE) {
+            if (was_downed_clamped) {
+                patch_downed_strike_event_node(ctx, s_calc_ptr, s_side_idx, downed_raw_dmg);
+            }
             uint32_t hp0_after = 0, hp1_after = 0;
-            safe_read32(ctx, calc_ptr + 0x0Cu, &hp0_after);
-            safe_read32(ctx, calc_ptr + 0x10u, &hp1_after);
-            fe5e_log_cat(
-                FE5E_LVL_INFO, FE5E_CAT_COMBAT,
-                "<== ResolveStrikeMain(side=%u) ret=%u | HP after: side0=%u(%+d) side1=%u(%+d)",
-                side_idx, ctx->r[0],
-                hp0_after, (int32_t)hp0_after - (int32_t)hp0_before,
-                hp1_after, (int32_t)hp1_after - (int32_t)hp1_before
-            );
-            fe5e_trace_json(
-                FE5E_CAT_COMBAT, "strike_main_exit",
-                "\"calc\":\"0x%08X\",\"side\":%u,\"ret\":%u,\"hp0_before\":%u,\"hp0_after\":%u,"
-                "\"hp1_before\":%u,\"hp1_after\":%u",
-                calc_ptr, side_idx, ctx->r[0], hp0_before, hp0_after, hp1_before, hp1_after
-            );
+            safe_read32(ctx, s_calc_ptr + 0x0Cu, &hp0_after);
+            safe_read32(ctx, s_calc_ptr + 0x10u, &hp1_after);
+            uint32_t def_hp_after = ((s_side_idx & 1u) == 0u) ? hp1_after : hp0_after;
+            if (def_hp_after == 0u && s_def_unit >= 0x00100000u && fe5e_downed_is_downed(s_def_unit)) {
+                fe5e_downed_clear(s_def_unit);
+                fe5e_log_cat(FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+                    "[5E DOWN] Coup-de-grace killed Downed unit 0x%08X!", s_def_unit);
+            }
+            if (cfg->trace_strikes) {
+                fe5e_log_cat(
+                    FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+                    "<== ResolveStrikeMain(side=%u) ret=%u | HP after: side0=%u(%+d) side1=%u(%+d)",
+                    s_side_idx, ctx->r[0],
+                    hp0_after, (int32_t)hp0_after - (int32_t)s_hp0_before,
+                    hp1_after, (int32_t)hp1_after - (int32_t)s_hp1_before
+                );
+                fe5e_trace_json(
+                    FE5E_CAT_COMBAT, "strike_main_exit",
+                    "\"calc\":\"0x%08X\",\"side\":%u,\"ret\":%u,\"hp0_before\":%u,\"hp0_after\":%u,"
+                    "\"hp1_before\":%u,\"hp1_after\":%u",
+                    s_calc_ptr, s_side_idx, ctx->r[0], s_hp0_before, hp0_after, s_hp1_before, hp1_after
+                );
+            }
         }
     }
 }
@@ -4422,6 +5170,37 @@ static void scale_exp_proc_wexp(Context *ctx, uint32_t proc_ptr, uint32_t unit_o
         mem_write32(ctx, proc_ptr + gain_off, (uint32_t)scaled);
     }
 
+    /* Fire celebratory gold overworld toast whenever crossing into a '+' Weapon Mastery sub-tier! */
+    if (total_wexp > 0 && scaled > 0) {
+        int after_wexp = total_wexp + (int)scaled;
+        if (after_wexp > (int)FE5E_WEXP_MAX_A_PLUS) after_wexp = (int)FE5E_WEXP_MAX_A_PLUS;
+        Fe5eWeaponRankTier before_t = fe5e_wexp_to_rank_tier((uint8_t)total_wexp);
+        Fe5eWeaponRankTier after_t  = fe5e_wexp_to_rank_tier((uint8_t)after_wexp);
+        if (!fe5e_rank_tier_is_plus(before_t) && fe5e_rank_tier_is_plus(after_t)) {
+            static const char *const k_wtype_names[6] = {
+                "SWORD", "LANCE", "AXE", "BOW", "TOME", "STAFF"
+            };
+            const char *wn = (wtype >= 0 && wtype < 6) ? k_wtype_names[wtype] : "WPN";
+            const char *tl = fe5e_rank_tier_label(after_t);
+            const char *bdesc = (after_t == FE5E_WRANK_D_PLUS) ? "+1 Dmg"
+                              : (after_t == FE5E_WRANK_C_PLUS) ? "+2 Dmg"
+                              : (after_t == FE5E_WRANK_B_PLUS) ? "+1/+2"
+                              : "+1/+3";
+            char tmsg[36];
+            if (wtype == 5) {
+                snprintf(tmsg, sizeof(tmsg), "%s RANK %s!", wn, tl);
+            } else {
+                snprintf(tmsg, sizeof(tmsg), "%s %s! (%s)", wn, tl, bdesc);
+            }
+            fe5e_hud_push_action_toast(unit_ptr, tmsg, pack_rgba(0xFF, 0xDF, 0x48, 0xFF), false);
+            fe5e_log_cat(
+                FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+                "[5E WEXP] PLUS RANK UP! %s 0x%08X %s %s -> %s (%s)",
+                role, unit_ptr, wn, fe5e_rank_tier_label(before_t), tl, bdesc
+            );
+        }
+    }
+
     fe5e_log_cat(
         FE5E_LVL_INFO, FE5E_CAT_COMBAT,
         "[5E WEXP] %s 0x%08X type=%d cur=%d (D=%d): +%d -> +%d",
@@ -4429,18 +5208,350 @@ static void scale_exp_proc_wexp(Context *ctx, uint32_t proc_ptr, uint32_t unit_o
     );
 }
 
-void f_003CDCD4(Context *ctx) {
-    if (ctx->r[15] == 0x003CDCD4u) {
-        scale_exp_proc_wexp(ctx, ctx->r[0], 0x30u, 0x4Cu, 0x50u, "Lead");
+static void add_weapon_exp_capped_max(Context *ctx, uint32_t unit_ptr, int32_t wtype, int32_t amount) {
+    if (unit_ptr < 0x00100000u || wtype < 0 || wtype >= 6 || amount <= 0) return;
+    uint32_t jp = 0u;
+    uint8_t base_w = 0u, bonus_w = 0u;
+    if (safe_read32(ctx, unit_ptr + 0x68u, &jp) && jp >= 0x00100000u &&
+        safe_read8(ctx, jp + 0x54u + (uint32_t)wtype, &base_w) &&
+        safe_read8(ctx, unit_ptr + 0xBEu + (uint32_t)wtype, &bonus_w)) {
+        if (base_w == 0u) return;
+        int32_t cur_total = (int32_t)base_w + (int32_t)bonus_w;
+        int32_t room = (int32_t)FE5E_WEXP_MAX_A_PLUS - cur_total;
+        if (room < 0) room = 0;
+        int32_t add = (amount > room) ? room : amount;
+        if (add > 0) {
+            int32_t next_b = (int32_t)bonus_w + add;
+            if (next_b > 255) next_b = 255;
+            if (guest_span_writable(ctx, unit_ptr + 0xBEu + (uint32_t)wtype, 1u)) {
+                mem_write8(ctx, unit_ptr + 0xBEu + (uint32_t)wtype, (uint8_t)next_b);
+            }
+        }
     }
+}
+
+void f_003CDCD4(Context *ctx) {
+    /* 0x002CEED8 (Unit::AddWeaponExp) is a shared entry inside f_003CDCD4 (used by Support WEXP,
+     * Arms Scrolls, Barracks & Events): raise its effective WEXP cap from A (166) to A+ (201)! */
+    if (ctx->r[15] == 0x002CEED8u) {
+        fe5e_sync_wexp_and_support_tables(ctx);
+        add_weapon_exp_capped_max(ctx, ctx->r[0], (int32_t)ctx->r[1], (int32_t)ctx->r[2]);
+        ctx->r[15] = ctx->r[14];
+        return;
+    }
+
+    bool is_entry = (ctx->r[15] == 0x003CDCD4u);
+    static uint32_t s_lead_unit = 0u;
+    static int32_t  s_lead_wtype = -1;
+    static int32_t  s_lead_desired = 0;
+    if (is_entry) {
+        fe5e_sync_wexp_and_support_tables(ctx);
+        uint32_t proc_ptr = ctx->r[0];
+        scale_exp_proc_wexp(ctx, proc_ptr, 0x30u, 0x4Cu, 0x50u, "Lead");
+        /* Snapshot desired post-combat WEXP (capped at 201) so A -> A+ isn't clamped at 166 by internal L_002CEED8! */
+        s_lead_unit = 0u; s_lead_wtype = -1; s_lead_desired = 0;
+        uint32_t u = 0u, g = 0u;
+        uint8_t wt = 0xFFu;
+        if (proc_ptr >= 0x00100000u &&
+            safe_read32(ctx, proc_ptr + 0x30u, &u) && u >= 0x00100000u &&
+            safe_read8(ctx, proc_ptr + 0x4Cu, &wt) && wt < 6u &&
+            safe_read32(ctx, proc_ptr + 0x50u, &g) && (int32_t)g > 0) {
+            uint8_t cur = read_effective_weapon_wexp(ctx, u, wt);
+            if (cur > 0u) {
+                int32_t want = (int32_t)cur + (int32_t)g;
+                if (want > (int32_t)FE5E_WEXP_MAX_A_PLUS) want = (int32_t)FE5E_WEXP_MAX_A_PLUS;
+                if (want > (int32_t)FE5E_WEXP_A) {
+                    s_lead_unit    = u;
+                    s_lead_wtype   = (int32_t)wt;
+                    s_lead_desired = want;
+                }
+            }
+        }
+    }
+
     __orig_f_003CDCD4(ctx);
+
+    if (ctx->exit == EXIT_NONE && s_lead_unit >= 0x00100000u && s_lead_wtype >= 0) {
+        uint8_t actual = read_effective_weapon_wexp(ctx, s_lead_unit, (uint8_t)s_lead_wtype);
+        if ((int32_t)actual < s_lead_desired) {
+            add_weapon_exp_capped_max(ctx, s_lead_unit, s_lead_wtype, s_lead_desired - (int32_t)actual);
+        }
+        s_lead_unit = 0u;
+        s_lead_wtype = -1;
+    }
 }
 
 void f_003CE188(Context *ctx) {
     if (ctx->r[15] == 0x003CE188u) {
+        fe5e_sync_wexp_and_support_tables(ctx);
         scale_exp_proc_wexp(ctx, ctx->r[0], 0x34u, 0x58u, 0x5Cu, "Support");
     }
     __orig_f_003CE188(ctx);
+}
+
+/* Hook: f_001F27A8 — StatusScreen::DrawWeaponRankPill(status_proc, x, y, wtype)
+ * Post-hook overlays:
+ *   - Crisp gold '+' badge beside the rank letter (D+, C+, B+, A+)
+ *   - 1px exact 50% midpoint notch on D / C / B WEXP bars showing D+(36), C+(81), B+(136)
+ *   - Gold A -> A+ progress bar (166..201) underneath A-rank pills */
+void f_001F27A8(Context *ctx) {
+    bool is_entry = (ctx->r[15] == 0x001F27A8u);
+    static uint32_t s_proc = 0u;
+    static int32_t  s_x = 0, s_y = 0, s_wtype = -1;
+    if (is_entry) {
+        fe5e_sync_wexp_and_support_tables(ctx);
+        s_proc  = ctx->r[0];
+        s_x     = (int32_t)ctx->r[1];
+        s_y     = (int32_t)ctx->r[2];
+        s_wtype = (int32_t)ctx->r[3];
+    }
+
+    __orig_f_001F27A8(ctx);
+
+    if (ctx->exit == EXIT_NONE && s_proc >= 0x00100000u && s_wtype >= 0 && s_wtype < 6) {
+        uint32_t proc_done = s_proc;
+        int32_t  x_done    = s_x;
+        int32_t  y_done    = s_y;
+        int32_t  wt_done   = s_wtype;
+        s_proc = 0u;
+        s_wtype = -1;
+
+        uint32_t uptr = 0u;
+        if (safe_read32(ctx, proc_done + 0x08u, &uptr) && uptr >= 0x00100000u) {
+            uint8_t eff_wexp = read_effective_weapon_wexp(ctx, uptr, (uint8_t)wt_done);
+            if (eff_wexp >= 1u) {
+                Fe5eWeaponRankTier tier = fe5e_wexp_to_rank_tier(eff_wexp);
+                float fx = (float)x_done;
+                float fy = (float)y_done;
+
+                /* 1. 1px exact 50% midpoint notch on D(16..56), C(56..106), B(106..166) bars */
+                float notch_frac = -1.0f;
+                if (tier == FE5E_WRANK_D || tier == FE5E_WRANK_D_PLUS)      notch_frac = 0.50f; /* 36 in [16..56] */
+                else if (tier == FE5E_WRANK_C || tier == FE5E_WRANK_C_PLUS) notch_frac = 0.50f; /* 81 in [56..106] */
+                else if (tier == FE5E_WRANK_B || tier == FE5E_WRANK_B_PLUS) notch_frac = 0.50f; /* 136 in [106..166] */
+                if (notch_frac > 0.0f) {
+                    float nx = fx + 2.0f + 26.9f * notch_frac;
+                    draw_native_rect(ctx, nx, fy + 17.0f, 1.0f, 4.0f, pack_rgba(0x40, 0x26, 0x0C, 0xE8));
+                }
+
+                /* 2. Gold A -> A+ progress bar (166..201) underneath A-rank pills */
+                if (tier == FE5E_WRANK_A || tier == FE5E_WRANK_A_PLUS) {
+                    float a_frac = (eff_wexp >= FE5E_WEXP_MAX_A_PLUS)
+                                 ? 1.0f
+                                 : ((float)(eff_wexp - FE5E_WEXP_A) / (float)(FE5E_WEXP_MAX_A_PLUS - FE5E_WEXP_A));
+                    draw_native_rect(ctx, fx + 1.0f, fy + 17.0f, 29.0f, 4.0f, pack_rgba(0x38, 0x24, 0x10, 0xFF));
+                    if (a_frac > 0.01f) {
+                        uint32_t fill_c = (tier == FE5E_WRANK_A_PLUS)
+                                        ? pack_rgba(0xFF, 0xD8, 0x40, 0xFF)
+                                        : pack_rgba(0xE8, 0xA8, 0x28, 0xFF);
+                        draw_native_rect(ctx, fx + 2.0f, fy + 18.0f, 26.9f * a_frac, 2.0f, fill_c);
+                    }
+                }
+
+                /* 3. Crisp gold '+' glyph right beside D / C / B / A rank letter */
+                if (fe5e_rank_tier_is_plus(tier)) {
+                    uint32_t prev_style = call_font_get_style(ctx);
+                    call_font_set_style(ctx, 3u); /* UI_S */
+                    draw_native_text_shadow(
+                        ctx, false, fx + 23.0f, fy + 0.0f, 0u,
+                        pack_rgba(0xFF, 0xDA, 0x38, 0xFF), "+"
+                    );
+                    call_font_set_style(ctx, prev_style);
+                }
+            }
+        }
+    }
+}
+
+/* Safe non-yielding helper for calling a 3-arg native Support/Proc query function */
+static uint32_t sup_call_guest3(Context *ctx, uint32_t addr, void (*fn)(Context *), uint32_t r0, uint32_t r1, uint32_t r2) {
+    uint32_t sr0 = ctx->r[0], sr1 = ctx->r[1], sr2 = ctx->r[2], sr3 = ctx->r[3];
+    uint32_t sr12 = ctx->r[12], sr13 = ctx->r[13], sr14 = ctx->r[14], sr15 = ctx->r[15];
+    uint8_t sn = ctx->n, sz = ctx->z, sc = ctx->c, sv = ctx->v;
+    int32_t saved_budget = ctx->budget;
+    uint32_t saved_exit  = ctx->exit;
+
+    ctx->budget = 500000;
+    ctx->exit   = EXIT_NONE;
+    ctx->r[0]   = r0;
+    ctx->r[1]   = r1;
+    ctx->r[2]   = r2;
+    ctx->r[14]  = 0u;
+    ctx->r[15]  = addr;
+    fn(ctx);
+    uint32_t ret = ctx->r[0];
+
+    ctx->r[0] = sr0; ctx->r[1] = sr1; ctx->r[2] = sr2; ctx->r[3] = sr3;
+    ctx->r[12] = sr12; ctx->r[13] = sr13; ctx->r[14] = sr14; ctx->r[15] = sr15;
+    ctx->n = sn; ctx->z = sz; ctx->c = sc; ctx->v = sv;
+    ctx->budget = saved_budget;
+    ctx->exit   = saved_exit;
+    return ret;
+}
+
+/*
+ * Hook: f_002764DC — Unit::GetMapSupportHearts(unitA, unitB) -> 0..3
+ * Partner supports already have exact 2x doubled thresholds in PersonData+0x88.
+ * Hardcoded Family supports (Parent-Child / Siblings: C=1, B=6, A=16) cannot be table-patched,
+ * so halve their end-of-map heart increments here (3->1, 2->1, 1->alternating 0/1) for matching 2x pacing!
+ */
+void f_002764DC(Context *ctx) {
+    bool is_entry = (ctx->r[15] == 0x002764DCu);
+    static uint32_t s_uA = 0u, s_uB = 0u;
+    static uint32_t s_family_half_toggle = 0u;
+    if (is_entry) {
+        fe5e_sync_wexp_and_support_tables(ctx);
+        s_uA = ctx->r[0];
+        s_uB = ctx->r[1];
+    }
+
+    __orig_f_002764DC(ctx);
+
+    if (ctx->exit == EXIT_NONE && s_uA >= 0x00100000u && s_uB >= 0x00100000u) {
+        uint32_t uA = s_uA, uB = s_uB;
+        s_uA = 0u; s_uB = 0u;
+        int32_t hearts = (int32_t)ctx->r[0];
+        if (hearts > 0) {
+            bool is_family = (sup_call_guest3(ctx, 0x002D9DACu, f_002D9DAC, uA, uB, 0u) != 0u) ||
+                             (sup_call_guest3(ctx, 0x002B5B50u, f_002B5B50, uA, uB, 0u) != 0u);
+            if (is_family) {
+                int32_t nerfed = hearts / 2;
+                if (hearts == 1) {
+                    s_family_half_toggle ^= 1u;
+                    nerfed = (int32_t)s_family_half_toggle;
+                }
+                ctx->r[0] = (uint32_t)nerfed;
+            }
+        }
+    }
+}
+
+/*
+ * Hook: f_0020B678 — sortieRelianceMenu::RelianceMenuItem::Draw(item)
+ * Renders a crisp visual Support EXP progress bar right beneath the C / B / A / S badges
+ * on every recruited row in the Support Menu so players can see exact progress to the next rank:
+ *   - Rose-Pink fill (#FF68B0): building toward next Support conversation
+ *   - Bright Gold full bar (#FFE048): next Support conversation is READY!
+ *   - Sky-Cyan full bar (#50D8FF): Support MAXED (A or S reached)
+ */
+void f_0020B678(Context *ctx) {
+    bool is_entry = (ctx->r[15] == 0x0020B678u);
+    static uint32_t s_item = 0u;
+    if (is_entry) {
+        fe5e_sync_wexp_and_support_tables(ctx);
+        s_item = ctx->r[0];
+    }
+
+    __orig_f_0020B678(ctx);
+
+    if (ctx->exit != EXIT_NONE || s_item < 0x00100000u) return;
+    uint32_t item = s_item;
+    s_item = 0u;
+
+    /* item+0x44 == partner Unit* (0 means unrecruited '???' row — skip progress bar) */
+    uint32_t partner_unit = 0u, partner_person = 0u;
+    int32_t  rx = 0, ry = 0, row_h = 0;
+    if (!safe_read32(ctx, item + 0x44u, &partner_unit) || partner_unit < 0x00100000u) return;
+    if (!safe_read32(ctx, item + 0x40u, &partner_person) || partner_person < 0x00100000u) return;
+    uint32_t rx_u = 0u, ry_u = 0u, rh_u = 0u;
+    if (!safe_read32(ctx, item + 0x10u, &rx_u) ||
+        !safe_read32(ctx, item + 0x14u, &ry_u) ||
+        !safe_read32(ctx, item + 0x24u, &rh_u)) return;
+    rx = (int32_t)rx_u;
+    ry = (int32_t)ry_u;
+    row_h = (int32_t)rh_u;
+    if (row_h < 14 || row_h > 48) row_h = 24;
+
+    /* Locate active ProcRelianceMenu* via Proc::Find(0x0050BFC4) -> selected Unit* at +0x30 */
+    uint32_t proc = sup_call_guest3(ctx, 0x002F4480u, f_002F4480, 0x0050BFC4u, 0u, 0u);
+    if (proc < 0x00100000u) return;
+    uint32_t sel_unit = 0u, sel_person = 0u;
+    if (!safe_read32(ctx, proc + 0x30u, &sel_unit) || sel_unit < 0x00100000u) return;
+    if (!safe_read32(ctx, sel_unit + 0x64u, &sel_person) || sel_person < 0x00100000u) return;
+
+    uint8_t cur_pts = 0u;
+    uint8_t thr[4]  = { 99u, 99u, 99u, 99u };
+    bool    have_sup = false;
+
+    /* Check Parent-Child, Sibling, or standard Partner support entry */
+    uint32_t child_u = sup_call_guest3(ctx, 0x002D9DACu, f_002D9DAC, sel_unit, partner_unit, 0u);
+    if (child_u >= 0x00100000u) {
+        uint32_t other_u = (child_u == sel_unit) ? partner_unit : sel_unit;
+        uint32_t other_p = 0u, rel = 0u;
+        if (safe_read32(ctx, other_u + 0x64u, &other_p) &&
+            safe_read32(ctx, child_u + 0x78u, &rel) && rel >= 0x00100000u) {
+            uint32_t p0 = 0u, p7 = 0u;
+            safe_read32(ctx, rel + 0x00u, &p0);
+            safe_read32(ctx, rel + 0x1Cu, &p7);
+            uint32_t entry_ptr = (p0 == other_p) ? rel : ((p7 == other_p) ? (rel + 0x1Cu) : 0u);
+            if (entry_ptr >= 0x00100000u && safe_read8(ctx, entry_ptr + 0x18u, &cur_pts)) {
+                thr[0] = 1u; thr[1] = 6u; thr[2] = 16u; thr[3] = 99u;
+                have_sup = true;
+            }
+        }
+    } else if (sup_call_guest3(ctx, 0x002B5B50u, f_002B5B50, sel_unit, partner_unit, 0u) != 0u) {
+        uint32_t relA = 0u, relB = 0u;
+        uint8_t  ptsA = 0u, ptsB = 0u;
+        if (safe_read32(ctx, sel_unit + 0x78u, &relA) && relA >= 0x00100000u &&
+            safe_read32(ctx, partner_unit + 0x78u, &relB) && relB >= 0x00100000u &&
+            safe_read8(ctx, relA + 0x38u, &ptsA) && safe_read8(ctx, relB + 0x38u, &ptsB)) {
+            cur_pts = (ptsA < ptsB) ? ptsA : ptsB;
+            thr[0] = 1u; thr[1] = 6u; thr[2] = 16u; thr[3] = 99u;
+            have_sup = true;
+        }
+    } else {
+        uint32_t orig_sp = ctx->r[13];
+        uint32_t slot_scratch = (orig_sp - 0x40u) & ~7u;
+        if (guest_span_writable(ctx, slot_scratch, 8u)) {
+            mem_write32(ctx, slot_scratch, 0u);
+            uint32_t sup_ent = sup_call_guest3(ctx, 0x002AFF34u, f_002AFF34, sel_person, partner_person, slot_scratch);
+            uint32_t slot_idx = 0u;
+            if (sup_ent >= 0x00100000u && safe_read32(ctx, slot_scratch, &slot_idx) && slot_idx < 52u) {
+                if (safe_read8(ctx, sel_unit + 0xC4u + slot_idx, &cur_pts) &&
+                    safe_read8(ctx, sup_ent + 4u, &thr[0]) &&
+                    safe_read8(ctx, sup_ent + 5u, &thr[1]) &&
+                    safe_read8(ctx, sup_ent + 6u, &thr[2]) &&
+                    safe_read8(ctx, sup_ent + 7u, &thr[3])) {
+                    have_sup = true;
+                }
+            }
+        }
+    }
+
+    if (!have_sup) return;
+
+    int cur_rank = 0, max_rank = 0, num = 0, den = 1;
+    bool ready = false;
+    if (!fe5e_support_bar_progress(cur_pts, thr, &cur_rank, &max_rank, &num, &den, &ready) || max_rank <= 0) {
+        return;
+    }
+
+    /* Draw sleek native-style progress bar cleanly beneath the C / B / A / S badges:
+     * Rank icons live at (rx + 120 + i*24), spanning width (max_rank * 24 - 10). */
+    float bar_x = (float)rx + 120.0f;
+    float bar_y = (float)ry + (float)row_h - 4.0f;
+    float bar_w = (float)(max_rank * 24 - 10);
+    if (bar_w < 24.0f) bar_w = 24.0f;
+
+    /* Outer dark espresso frame + inner trough */
+    draw_native_rect(ctx, bar_x,        bar_y,        bar_w,        4.0f, pack_rgba(0x26, 0x16, 0x0A, 0xF0));
+    draw_native_rect(ctx, bar_x + 1.0f, bar_y + 1.0f, bar_w - 2.0f, 2.0f, pack_rgba(0x44, 0x2C, 0x18, 0xE0));
+
+    float inner_w = bar_w - 2.0f;
+    if (cur_rank >= max_rank) {
+        /* MAX rank reached: full sky-cyan bar */
+        draw_native_rect(ctx, bar_x + 1.0f, bar_y + 1.0f, inner_w, 2.0f, pack_rgba(0x50, 0xD8, 0xFF, 0xFF));
+    } else if (ready) {
+        /* Next Support conversation READY: full glowing gold bar */
+        draw_native_rect(ctx, bar_x + 1.0f, bar_y + 1.0f, inner_w, 2.0f, pack_rgba(0xFF, 0xE0, 0x48, 0xFF));
+    } else if (num > 0 && den > 0) {
+        /* Partial progress toward next rank: rose-pink fill */
+        float frac = (float)num / (float)den;
+        if (frac > 1.0f) frac = 1.0f;
+        float fill_w = inner_w * frac;
+        if (fill_w < 2.0f) fill_w = 2.0f;
+        draw_native_rect(ctx, bar_x + 1.0f, bar_y + 1.0f, fill_w, 2.0f, pack_rgba(0xFF, 0x68, 0xB0, 0xFF));
+    }
 }
 
 /* ============================================================================
@@ -4650,7 +5761,7 @@ static void apply_camp_batch_extra_levels_if_pending(Context *ctx, uint32_t proc
         for (uint32_t si = 0u; si < 8u; ++si) {
             int growth = (int)(int32_t)exp_call_guest(ctx, 0x0027D230u, f_0027D230, lead, si, 0u);
             if (growth <= 0) continue;
-            int cur_stat = (int)(int32_t)exp_call_guest(ctx, 0x002EDEF4u, f_002EDEF4, lead, si, 0u);
+            int cur_stat = (int)(int32_t)exp_call_guest(ctx, 0x002EDEF4u, __orig_f_002EDEF4, lead, si, 0u);
             int cap      = (int)(int32_t)exp_call_guest(ctx, 0x002C48F8u, f_002C48F8, lead, si, 0u);
             uint8_t raw_u = 0u;
             safe_read8(ctx, lead + 0x84u + si, &raw_u);
@@ -4828,6 +5939,223 @@ static bool spawn_next_camp_exp_proc(Context *ctx) {
 
 extern void fe5e_initiative_on_map_start(void);
 
+/* Helper: check whether tile (tx, tz) is inside playable map bounds, unoccupied, and passable for partner. */
+static bool downed_is_tile_free_for_partner(Context *ctx, uint32_t mi, uint32_t partner, int tx, int tz) {
+    uint8_t min_x = 0u, min_z = 0u, max_x = 32u, max_z = 32u;
+    safe_read8(ctx, mi + 0x4Eu, &min_x);
+    safe_read8(ctx, mi + 0x4Fu, &min_z);
+    safe_read8(ctx, mi + 0x50u, &max_x);
+    safe_read8(ctx, mi + 0x51u, &max_z);
+    if (tx < (int)min_x || tx >= (int)max_x || tz < (int)min_z || tz >= (int)max_z) return false;
+    uint32_t idx = (uint32_t)tx | ((uint32_t)tz << 5);
+    uint8_t occ0 = 1u, occ1 = 1u;
+    safe_read8(ctx, mi + 0x52u + idx, &occ0);
+    safe_read8(ctx, mi + 0x452u + idx, &occ1);
+    if (occ0 != 0u || occ1 != 0u) return false;
+
+    /* Check terrain passability via TerrainData::GetMoveCost (f_002ECB44) */
+    uint32_t jp = 0u;
+    uint8_t mtype = 0u, tid = 0u;
+    uint32_t ttbl_ptr = 0u, ttbl = 0u;
+    if (safe_read32(ctx, partner + 0x68u, &jp) && jp >= 0x00100000u &&
+        safe_read8(ctx, jp + 0x50u, &mtype) &&
+        safe_read8(ctx, mi + 0x854u + idx, &tid) &&
+        safe_read32(ctx, 0x002ECB40u, &ttbl_ptr) && ttbl_ptr >= 0x00100000u &&
+        safe_read32(ctx, ttbl_ptr, &ttbl) && ttbl >= 0x00100000u) {
+        uint32_t terr = 0u;
+        if (safe_read32(ctx, ttbl + (uint32_t)tid * 0x1Cu + 8u, &terr) && terr >= 0x00100000u) {
+            int32_t cost = (int32_t)exp_call_guest(ctx, 0x002ECB44u, f_002ECB44, terr, (uint32_t)mtype, 0u);
+            if (cost < 0) return false;
+        }
+    }
+    return true;
+}
+
+/* Auto-Separate a Pair-Up partner when their Lead drops into BG3 Downed state! */
+static void downed_auto_separate_partner(Context *ctx, uint32_t lead) {
+    uint32_t partner = 0u, lflags = 0u;
+    if (!safe_read32(ctx, lead + 0x70u, &partner) || partner < 0x00100000u) return;
+    if (!safe_read32(ctx, lead + 0x94u, &lflags) || (lflags & 0x02u) == 0u) return;
+
+    uint32_t mi = 0u;
+    if (!safe_read32(ctx, FE_MAP_INFO_GLOBAL_ADDR, &mi) || mi < 0x00100000u) return;
+
+    uint8_t ltx_b = 0u, ltz_b = 0u;
+    safe_read8(ctx, lead + 0x90u, &ltx_b);
+    safe_read8(ctx, lead + 0x91u, &ltz_b);
+    int ltx = (int)(int8_t)ltx_b;
+    int ltz = (int)(int8_t)ltz_b;
+
+    /* Native Unit::Unpair(lead): clears partner pointers & Pair-Up/stowed flags cleanly */
+    exp_call_guest(ctx, 0x002EB77Cu, f_002EB77C, lead, 0u, 0u);
+
+    /* Find nearest guaranteed-unique unoccupied passable tile around lead
+     * (checks MapInfo+0x52, MapInfo+0x452, ALL live UnitPool units including mid-attack enemies,
+     * AND continuous body-disc separation!) */
+    int8_t safe_tx = (int8_t)ltx, safe_tz = (int8_t)ltz;
+    float  safe_wx = (float)ltx + 0.5f, safe_wz = (float)ltz + 0.5f;
+    bool found = fe5e_free_move_find_safe_drop_spot(
+        ctx, lead, partner, &safe_tx, &safe_tz, &safe_wx, &safe_wz
+    );
+    int best_x = (int)safe_tx;
+    int best_z = (int)safe_tz;
+    if (!found) {
+        for (int rad = 1; rad <= 6 && !found; ++rad) {
+            for (int dz = -rad; dz <= rad && !found; ++dz) {
+                for (int dx = -rad; dx <= rad && !found; ++dx) {
+                    int adx = (dx < 0) ? -dx : dx;
+                    int adz = (dz < 0) ? -dz : dz;
+                    if (adx + adz != rad) continue;
+                    if (downed_is_tile_free_for_partner(ctx, mi, partner, ltx + dx, ltz + dz)) {
+                        best_x = ltx + dx;
+                        best_z = ltz + dz;
+                        safe_wx = (float)best_x + 0.5f;
+                        safe_wz = (float)best_z + 0.5f;
+                        found = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if (guest_span_writable(ctx, partner + 0x90u, 8u)) {
+        mem_write8(ctx, partner + 0x90u, (uint8_t)(int8_t)best_x);
+        mem_write8(ctx, partner + 0x91u, (uint8_t)(int8_t)best_z);
+        uint32_t pfl = 0u;
+        safe_read32(ctx, partner + 0x94u, &pfl);
+        mem_write32(ctx, partner + 0x94u, pfl & ~0x04u); /* Unhide partner */
+    }
+    /* Place partner on Awakening's MapInfo occupancy grids */
+    if (best_x >= 0 && best_x < 32 && best_z >= 0 && best_z < 32) {
+        uint8_t pslot = 0u;
+        safe_read8(ctx, partner + 0x8Cu, &pslot);
+        uint32_t pidx = (uint32_t)best_x | ((uint32_t)best_z << 5);
+        if (guest_span_writable(ctx, mi + 0x52u + pidx, 1u))  mem_write8(ctx, mi + 0x52u + pidx, pslot);
+        if (guest_span_writable(ctx, mi + 0x452u + pidx, 1u)) mem_write8(ctx, mi + 0x452u + pidx, pslot);
+    }
+
+    /* Sync both continuous world positions & MapActors */
+    fe5e_free_move_set_visual_world_pos(ctx, partner, safe_wx, safe_wz);
+    float lwx = (float)ltx + 0.5f, lwz = (float)ltz + 0.5f;
+    fe5e_free_move_get_unit_world_pos(ctx, lead, &lwx, &lwz);
+    fe5e_free_move_set_visual_world_pos(ctx, lead, lwx, lwz);
+
+    uint32_t pactor = 0u, lactor = 0u;
+    if (safe_read32(ctx, partner + 0x7Cu, &pactor) && pactor >= 0x00100000u) {
+        if (guest_span_writable(ctx, pactor + 0x2Eu, 1u)) mem_write8(ctx, pactor + 0x2Eu, 0xFFu);
+        exp_call_guest(ctx, 0x002F729Cu, f_002F729C, pactor, 0u, 0u);
+    }
+    if (safe_read32(ctx, lead + 0x7Cu, &lactor) && lactor >= 0x00100000u) {
+        exp_call_guest(ctx, 0x002F729Cu, f_002F729C, lactor, 0u, 0u);
+    }
+
+    fe5e_hud_push_action_toast(partner, "SEPARATED!", pack_rgba(0x78, 0xE8, 0xFF, 0xFF), false);
+    fe5e_log_cat(FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+        "[5E DOWN] Auto-Separated partner 0x%08X from Downed lead 0x%08X -> (%d,%d)",
+        partner, lead, best_x, best_z);
+}
+
+/* Check Total Party Kill (every living Blue Player unit is Downed) -> trigger native Game Over! */
+void fe5e_downed_trigger_tpk_check(Context *ctx) {
+    const Fe5eDebugConfig *cfg = fe5e_debug_get();
+    if (!cfg || !cfg->enable_5e_death_saves || fe5e_downed_count() == 0u) return;
+
+    uint32_t pool = 0u;
+    if (!safe_read32(ctx, FE_COMBAT_UNIT_POOL_PTR_ADDR, &pool) || pool < 0x00100000u) return;
+    uint32_t u = 0u;
+    if (!safe_read32(ctx, pool + 0x00u, &u)) return;
+
+    uint32_t living[64];
+    uint32_t n = 0u;
+    int guard = 0;
+    while (u >= 0x00100000u && guard++ < 128 && n < 64u) {
+        uint32_t fl = 0u;
+        uint8_t hp = 0u;
+        safe_read32(ctx, u + 0x94u, &fl);
+        safe_read8(ctx, u + 0x8Fu, &hp);
+        if (hp > 0u && (fl & (0xC0u | 0x20u | 0x08u)) == 0u) {
+            living[n++] = u;
+        }
+        uint32_t next_u = 0u;
+        if (!safe_read32(ctx, u + 0x0Cu, &next_u)) break;
+        u = next_u;
+    }
+
+    if (fe5e_downed_check_tpk(living, n)) {
+        fe5e_hud_push_action_toast(
+            living[0], "PARTY DOWNED! GAME OVER", pack_rgba(0xFF, 0x28, 0x28, 0xFF), false
+        );
+        fe5e_log_cat(FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+            "[5E DOWN] TPK! All %u living Player units are Downed -> triggering Game Over!", n);
+        uint32_t ms = 0u;
+        safe_read32(ctx, 0x004D1128u, &ms);
+        exp_call_guest(ctx, 0x00397D64u, f_00397D64, ms, 0u, 0u);
+    }
+}
+
+/* Hook: f_0019757C — MapSeqBattle::PostDeathUnpair(battle_proc)
+ * Runs at the end of every battle (3D, Overworld, and OA):
+ *   1. Auto-Separates any Pair-Up partner attached to a newly Downed Lead.
+ *   2. Clears Downed state on any unit that actually died (Coup-de-Grace).
+ *   3. Triggers native Game Over on full-party TPK! */
+void f_0019757C(Context *ctx) {
+    bool is_entry = (ctx->r[15] == 0x0019757Cu);
+    static uint32_t s_proc = 0u;
+    if (is_entry) {
+        s_proc = ctx->r[0];
+    }
+
+    __orig_f_0019757C(ctx);
+
+    if (is_entry && ctx->exit == EXIT_NONE) {
+        g_downed_calc_ptr  = 0u;
+        g_downed_calc_unit = 0u;
+        const Fe5eDebugConfig *cfg = fe5e_debug_get();
+        if (cfg && cfg->enable_5e_death_saves && s_proc >= 0x00100000u) {
+            uint32_t info_ptr = 0u;
+            if (safe_read32(ctx, s_proc + 0x2Cu, &info_ptr) && info_ptr >= 0x00100000u) {
+                for (uint32_t s = 0u; s < 2u; ++s) {
+                    uint32_t u = 0u;
+                    if (!safe_read32(ctx, info_ptr + s * 0xBCu, &u) || u < 0x00100000u) continue;
+                    uint8_t hp = 0u;
+                    uint32_t fl = 0u;
+                    safe_read8(ctx, u + 0x8Fu, &hp);
+                    safe_read32(ctx, u + 0x94u, &fl);
+                    if ((fl & 0x48u) != 0u) {
+                        /* Genuine death (Coup-de-Grace emitted 0x0B DIE opcode -> DEAD bit 0x08 set) */
+                        fe5e_downed_clear(u);
+                        if (g_pending_downed_toast_unit == u) g_pending_downed_toast_unit = 0u;
+                    } else if (fe5e_downed_is_downed(u)) {
+                        /* Battle HP gauge drained visually to 0: restore 1 HP proxy so unit stays alive on map! */
+                        if (hp == 0u && guest_span_writable(ctx, u + 0x8Fu, 1u)) {
+                            mem_write8(ctx, u + 0x8Fu, 1u);
+                        }
+                        if (g_pending_downed_toast_unit == u) {
+                            g_pending_downed_toast_unit = 0u;
+                            fe5e_hud_push_action_toast(
+                                u, "DOWNED! (Death Saves)",
+                                pack_rgba(0xFF, 0x48, 0x38, 0xFF), false
+                            );
+                        }
+                        downed_auto_separate_partner(ctx, u);
+                    } else if (hp == 0u) {
+                        fe5e_downed_clear(u);
+                    }
+                }
+            }
+            if (g_pending_downed_toast_unit >= 0x00100000u && fe5e_downed_is_downed(g_pending_downed_toast_unit)) {
+                fe5e_hud_push_action_toast(
+                    g_pending_downed_toast_unit, "DOWNED! (Death Saves)",
+                    pack_rgba(0xFF, 0x48, 0x38, 0xFF), false
+                );
+            }
+            g_pending_downed_toast_unit = 0u;
+            fe5e_downed_trigger_tpk_check(ctx);
+        }
+        s_proc = 0u;
+    }
+}
+
 /* Hook 10: f_00153EA8 — ChapterSeq::OnChapterClear (Label 6 Victory)
  * Does NOT silently auto-level units; resets battle Initiative/Action state so
  * stale rolls never leak into the next chapter's Battle Prep, and logs the
@@ -4835,6 +6163,8 @@ extern void fe5e_initiative_on_map_start(void);
 void f_00153EA8(Context *ctx) {
     bool is_entry = (ctx->r[15] == 0x00153EA8u);
     if (is_entry) {
+        g_pending_downed_toast_unit = 0u;
+        fe5e_downed_reset_map();
         fe5e_initiative_on_map_start();
     }
     __orig_f_00153EA8(ctx);
@@ -4949,12 +6279,19 @@ void f_00192728(Context *ctx) {
  * Tracks the currently ticking Menu* proc so OnYButton can parent ExpProc to it,
  * and seamlessly chains the next native ExpProc Level-Up screen the moment the
  * previous one finishes until the unit reaches the Camp Catch-Up floor! */
+extern void fe5e_actions_on_menu_tick(Context *ctx, uint32_t menu_proc);
+
 void f_003D7D8C(Context *ctx) {
     bool is_entry = (ctx->r[15] == 0x003D7D8Cu);
+    uint32_t entry_menu = is_entry ? ctx->r[0] : 0u;
     uint32_t prev_menu = g_current_ticking_menu;
 
     if (is_entry) {
-        uint32_t menu = ctx->r[0];
+        uint32_t menu = entry_menu;
+        if (fe5e_submenu_on_menu_tick_pre(ctx, menu)) {
+            ctx->r[15] = ctx->r[14];
+            return;
+        }
         if (g_camp_train.active && menu == g_camp_train.menu_proc) {
             /* Previous native ExpProc just finished! Keep chaining if more levels remain */
             if (spawn_next_camp_exp_proc(ctx)) {
@@ -4984,6 +6321,10 @@ void f_003D7D8C(Context *ctx) {
     __orig_f_003D7D8C(ctx);
 
     if (is_entry) {
+        if (ctx->exit == EXIT_NONE) {
+            fe5e_submenu_on_menu_tick(ctx, entry_menu);
+            fe5e_actions_on_menu_tick(ctx, entry_menu);
+        }
         g_current_ticking_menu = prev_menu;
     }
 }

@@ -1223,6 +1223,7 @@ bool fe5e_ai_plan_continuous_turn(const Fe5eAiUnitContext *u, Fe5eAiPlan *out_pl
 
     for (int ti = 0; ti < u->num_targets; ++ti) {
         const Fe5eAiTarget *t = &u->targets[ti];
+        if (t->is_downed && u->downed_ai_mode == 2) continue; /* Merciful AI: never targets Downed units */
         float straight_to_t = ai_dist2d(u->start_wx, u->start_wz, t->wx, t->wz);
 
         for (int wi = 0; wi < u->num_weapons; ++wi) {
@@ -1246,11 +1247,21 @@ bool fe5e_ai_plan_continuous_turn(const Fe5eAiUnitContext *u, Fe5eAiPlan *out_pl
             if (t->ac > 0 && t->ac < 14 && !w->is_save_spell) {
                 target_bias += (float)(14 - t->ac) * pw.low_ac_bias;
             }
-            if (t->max_hp > 0 && t->hp * 2 <= t->max_hp) {
-                target_bias += pw.wounded_bonus;
-            }
-            if (likely_kill && u->personality == FE5E_AI_PERS_SKIRMISHER) {
-                target_bias += 12.0f;
+            if (t->is_downed) {
+                if (u->downed_ai_mode == 0) {
+                    /* Tactical/Fair: strongly prefer any reachable upright threat; finish Downed only if alone */
+                    target_bias -= 220.0f;
+                } else if (u->downed_ai_mode == 1) {
+                    /* BG3 Tactician / Ruthless: prioritize finishing off Downed units */
+                    target_bias += 45.0f;
+                }
+            } else {
+                if (t->max_hp > 0 && t->hp * 2 <= t->max_hp) {
+                    target_bias += pw.wounded_bonus;
+                }
+                if (likely_kill && u->personality == FE5E_AI_PERS_SKIRMISHER) {
+                    target_bias += 12.0f;
+                }
             }
 
             float r_min = fe5e_fe_range_to_min_euclidean(w->min_range);
@@ -1523,8 +1534,16 @@ bool fe5e_ai_plan_continuous_turn(const Fe5eAiUnitContext *u, Fe5eAiPlan *out_pl
     float best_goal_x  = u->start_wx;
     float best_goal_z  = u->start_wz;
 
+    bool has_upright_target = false;
+    for (int ti = 0; ti < u->num_targets; ++ti) {
+        if (!u->targets[ti].is_downed) { has_upright_target = true; break; }
+    }
+
     for (int ti = 0; ti < u->num_targets; ++ti) {
         const Fe5eAiTarget *t = &u->targets[ti];
+        if (t->is_downed && (u->downed_ai_mode == 2 || (u->downed_ai_mode == 0 && has_upright_target))) {
+            continue;
+        }
         /* Probe nav nodes around target at melee stand-off radius ~1.0u */
         int ix0 = (int)floorf((t->wx - 1.50f - nav.origin_x) / FE5E_NAV_STEP);
         int ix1 = (int)ceilf ((t->wx + 1.50f - nav.origin_x) / FE5E_NAV_STEP);
@@ -1560,6 +1579,9 @@ bool fe5e_ai_plan_continuous_turn(const Fe5eAiUnitContext *u, Fe5eAiPlan *out_pl
         int total = nav.w * nav.h;
         for (int ti = 0; ti < u->num_targets; ++ti) {
             const Fe5eAiTarget *t = &u->targets[ti];
+            if (t->is_downed && (u->downed_ai_mode == 2 || (u->downed_ai_mode == 0 && has_upright_target))) {
+                continue;
+            }
             for (int i = 0; i < total; ++i) {
                 if (g_nav_dist[i] >= FE5E_NAV_INF * 0.5f) continue;
                 float nx, nz;

@@ -30,6 +30,7 @@
 #define FE5E_MIND_TRANSFER   0x12u
 #define FE5E_MIND_SEPARATE   0x13u
 #define FE5E_MIND_MOVE_WAIT  0x18u
+#define FE5E_MIND_HELP       0xFDu /* Custom injected BG3 Help action (revive Downed ally -> 1 HP) */
 
 /* Awakening Item ID for Physic (mapped to 5e Healing Word -> Bonus Action) */
 #define FE5E_ITEM_PHYSIC     135u
@@ -52,7 +53,15 @@ typedef enum Fe5eCustomAction {
     FE5E_CUSTOM_DASH      = 1, /* Action: +max_mov bonus movement for this turn */
     FE5E_CUSTOM_DISENGAGE = 2, /* Action: immune to Opportunity Attacks for this turn */
     FE5E_CUSTOM_MENU_EXIT = 3, /* Free: B-button exit from MapUnitCommand after Trade/Convoy/Switch/Transfer/Equip */
+    FE5E_CUSTOM_BG3_MOVE  = 4, /* Free: BG3 direct commit-on-move without opening Unit Command Menu */
+    FE5E_CUSTOM_HELP      = 5, /* Action: BG3 Help — revive adjacent Downed ally to 1 HP (Bonus Action only) */
+    FE5E_CUSTOM_THROW_AIM = 6, /* Transition: exit MapUnitCommand cleanly into Live 3D Throw Aiming */
 } Fe5eCustomAction;
+
+typedef enum Fe5ePairUpLeadCost {
+    FE5E_PAIRUP_COST_HALF_MOV = 0, /* Lead pays 50% of max movement (keeps Bonus Action & Main Action) */
+    FE5E_PAIRUP_COST_BONUS    = 1, /* Lead pays Bonus Action (keeps full movement & Main Action) */
+} Fe5ePairUpLeadCost;
 
 typedef struct Fe5eUnitActionState {
     uint32_t unit_ptr;
@@ -71,6 +80,9 @@ typedef struct Fe5eUnitActionState {
     uint8_t  disengaged;         /* 1 if unit used Disengage this turn (no Opportunity Attacks) */
     uint8_t  ai_kited;           /* 1 if AI already took its post-attack Split Movement kite pass */
     uint8_t  used_free_mask;     /* Bitmask of 1x/turn free sub-actions used (Trade/Convoy/Transfer) */
+    uint8_t  paired_this_turn;   /* 1 if a partner paired onto this unit this turn (locks Switch for this turn) */
+    uint8_t  switch_bns_pending; /* 1 if Switch temporarily reserves 1 BNS (commits on Main Action, refunds on Switch-back/cancel) */
+    uint32_t switch_orig_lead;   /* Original lead unit_ptr before pending Switch */
 } Fe5eUnitActionState;
 
 typedef struct Fe5eActionTable {
@@ -126,6 +138,29 @@ int8_t fe5e_actions_total_mov(const Fe5eUnitActionState *s, int8_t live_full_mov
 
 /* Effective Actions remaining (reserves 1 Action while a cancelable Dash preview is active). */
 uint8_t fe5e_actions_effective_actions_left(const Fe5eUnitActionState *s);
+
+/* Effective Bonus Actions remaining (reserves 1 Bonus Action while a Switch preview is pending). */
+uint8_t fe5e_actions_effective_bonus_left(const Fe5eUnitActionState *s);
+
+/* Check if Pair-Up Switch is currently usable (locked on initial Pair-Up turn; requires ACT & BNS unless switching back). */
+bool fe5e_actions_can_switch(const Fe5eUnitActionState *s);
+
+/* Permanently spend reserved Switch Bonus Action when committing any Main Action. */
+bool fe5e_actions_commit_switch_bns(Fe5eUnitActionState *s);
+
+/* 5e Mount-Up Pair Up lead cost checks & application (-50% Mov vs Bonus Action). */
+bool fe5e_actions_lead_can_pay_pairup(
+    const Fe5eUnitActionState *lead_st,
+    int8_t lead_full_mov,
+    Fe5ePairUpLeadCost mode,
+    bool lead_already_done
+);
+Fe5ePairUpLeadCost fe5e_actions_apply_pairup_lead_cost(
+    Fe5eUnitActionState *lead_st,
+    int8_t lead_full_mov,
+    Fe5ePairUpLeadCost preferred_mode,
+    bool lead_already_done
+);
 
 /* Execute an immediate BG3 Dash (Action): spends 1 Action, adds +full_mov to mov_bonus, deducts move_cost. */
 bool fe5e_actions_apply_dash(Fe5eUnitActionState *s, int8_t move_cost, int8_t full_mov);
@@ -221,6 +256,12 @@ bool fe5e_actions_consume(
     bool has_usable_bonus,
     bool manual_end_turn
 );
+
+/* Apply BG3 Help (Main Action): spends 1 Action (commits pending Switch BNS) and keeps unit active. */
+bool fe5e_actions_apply_help(Fe5eUnitActionState *s, int8_t move_cost, int8_t full_mov);
+
+/* Apply BG3 revived-by-Help penalty on turn start: Main Action(s) start spent (0), Bonus Action = 1, full Mov. */
+void fe5e_actions_apply_revived_bonus_only(Fe5eUnitActionState *s);
 
 /* Human-readable cost label for logs/telemetry. */
 const char *fe5e_action_cost_name(Fe5eActionCost cost);

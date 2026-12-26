@@ -32,7 +32,7 @@ rebuild:
 
 test:
 	mkdir -p work/build
-	$(CC) -O2 -Wall -Wextra -Iinclude src/rules5e/fe5e_combat.c src/rules5e/fe5e_weapons_table.c src/turn_order/fe5e_initiative.c src/turn_order/fe5e_actions.c src/turn_order/fe5e_reactions.c src/camera/fe5e_camera.c src/movement/fe5e_free_move.c src/movement/fe5e_ai_free_move.c tests/test_rules5e.c -lm -o work/build/test_rules5e
+	$(CC) -O2 -Wall -Wextra -Iinclude src/rules5e/fe5e_combat.c src/rules5e/fe5e_weapons_table.c src/rules5e/fe5e_downed.c src/rules5e/fe5e_throw.c src/turn_order/fe5e_initiative.c src/turn_order/fe5e_actions.c src/turn_order/fe5e_reactions.c src/camera/fe5e_camera.c src/movement/fe5e_free_move.c src/movement/fe5e_ai_free_move.c tests/test_rules5e.c -lm -o work/build/test_rules5e
 	./work/build/test_rules5e
 
 run:

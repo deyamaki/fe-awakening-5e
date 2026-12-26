@@ -154,8 +154,20 @@
     {
       "symbol": "f_003D7D8C",
       "subsystem": "combat",
-      "description": "Menu::Tick — tracks active roster menu and chains native ExpProc Level-Up screens level-by-level until the unit reaches the Camp Catch-Up floor",
+      "description": "Menu::Tick — tracks active roster menu, chains Camp Catch-Up Level-Ups, and drives Fe5eSubMenu smooth slide/fade animations",
       "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_003D745C",
+      "subsystem": "ui",
+      "description": "Menu::DrawFingerCursor — draws mirrored right-side finger cursor on active Fe5eSubMenu cascading submenus",
+      "source": "src/hooks/fe5e_submenu.c"
+    },
+    {
+      "symbol": "f_003D73CC",
+      "subsystem": "ui",
+      "description": "Menu::DrawWindow — sub-pixel outer 9-slice outline alignment for Fe5eSubMenu without altering cell row layout",
+      "source": "src/hooks/fe5e_submenu.c"
     },
     {
       "symbol": "f_003DCB54",
@@ -410,9 +422,15 @@
       "source": "src/hooks/fe5e_action_hooks.c"
     },
     {
+      "symbol": "f_001DC39C",
+      "subsystem": "actions",
+      "description": "mapUnitCommand::United::Decide — opens side-by-side 5e Pair-Up Lead Cost submenu (-50% Move vs Bonus Action)",
+      "source": "src/hooks/fe5e_action_hooks.c"
+    },
+    {
       "symbol": "f_001DB6D0",
       "subsystem": "actions",
-      "description": "mapUnitCommand::UnitedChange::CheckUsability — keeps Switch Free before spending Action, disables Switch after Action to prevent lead-swap cheese",
+      "description": "mapUnitCommand::UnitedChange::CheckUsability — locks Switch on initial Pair-Up turn and requires ACT + BNS (unless switching back)",
       "source": "src/hooks/fe5e_action_hooks.c"
     },
     {
@@ -592,7 +610,13 @@
     {
       "symbol": "f_002DD5D4",
       "subsystem": "movement",
-      "description": "MapTarget::Build — replaces integer Manhattan adjacency/range with continuous Euclidean world-space targeting for Attack, Staff, Pair Up, Trade, Talk, Dance, and Transfer",
+      "description": "MapTarget::Build — replaces integer Manhattan adjacency/range with continuous Euclidean world-space targeting for Attack, Staff, Pair Up, Trade, Talk, Dance, Transfer, and free-placement Separate",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_001FF178",
+      "subsystem": "movement",
+      "description": "MapSeqTargetSelect::Tick — replaces discrete 4-cardinal Separate tile cycling with continuous free-placement anywhere inside the Separate ring",
       "source": "src/hooks/fe5e_free_move_hooks.c"
     },
     {
@@ -713,6 +737,72 @@
       "symbol": "f_0026BCE0",
       "subsystem": "ui",
       "description": "Refine::CalcCost — multiplies all Forge stage gold costs by 3x (FE5E_FORGE_COST_MULT) across UI, affordability checks, and deduction",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_0019757C",
+      "subsystem": "combat",
+      "description": "MapSeqBattle::PostDeathUnpair — auto-Separates Pair-Up partner when Lead enters BG3 Downed state & triggers Game Over on full-party TPK",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_001F27A8",
+      "subsystem": "ui",
+      "description": "StatusScreen::DrawWeaponRankPill — renders gold '+' sub-tier badges (D+/C+/B+/A+), midpoint notches on D/C/B bars, and A->A+ progress bar",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_0017697C",
+      "subsystem": "free_move",
+      "description": "MapSeqHuman::ToggleEnemyDangerRange — resolves continuous hovered unit at free circular cursor and guarantees collision-free MapInfo+0x52 lookup on A/B danger toggle",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_002DD704",
+      "subsystem": "free_move",
+      "description": "MapSeqHuman::FindNextCycleUnit — resolves L-button cycle start from continuous circular cursor and records chosen unit for exact continuous JumpToTile",
+      "source": "src/hooks/fe5e_free_move_hooks.c"
+    },
+    {
+      "symbol": "f_0020B678",
+      "subsystem": "ui",
+      "description": "sortieRelianceMenu::RelianceMenuItem::Draw — renders visual Support EXP progress bar underneath C/B/A/S badges on every Support Menu row",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002764DC",
+      "subsystem": "combat",
+      "description": "Unit::GetMapSupportHearts — halves end-of-map support heart increments for hardcoded Family (Parent-Child/Sibling) pairs to match the 2x Support progression nerf",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002DD940",
+      "subsystem": "combat",
+      "description": "Unit::CreateFromDispos — ensures PersonData+0x3E, JobData+0x54, and WeaponLevelData are synced to the padded 201-WEXP track before spawning units so recruits keep their original developer weapon ranks",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002CF66C",
+      "subsystem": "combat",
+      "description": "Unit::InitFromPerson — ensures PersonData+0x3E, JobData+0x54, and WeaponLevelData are synced to the padded 201-WEXP track before initializing static/child/event recruits",
+      "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_001F4290",
+      "subsystem": "ui",
+      "description": "StatusScreen::TickHelp — one-line diagnostic trace on bottom-screen HelpManager click/active state transitions",
+      "source": "src/hooks/fe5e_submenu.c"
+    },
+    {
+      "symbol": "f_002DF200",
+      "subsystem": "ui",
+      "description": "HelpManager::Draw — tracks bottom-screen tooltip draw calls alongside HelpManager::Tick diagnostics",
+      "source": "src/hooks/fe5e_submenu.c"
+    },
+    {
+      "symbol": "f_002EDEF4",
+      "subsystem": "combat",
+      "description": "Unit::GetStat — applies map-scoped BG3 thrown half-strength Tonic splash buffs (+1 Str..Res) to effective stat queries",
       "source": "src/hooks/fe5e_combat_trace_hooks.c"
     }
   ]

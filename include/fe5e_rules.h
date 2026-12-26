@@ -29,11 +29,18 @@ uint8_t         fe5e_effective_crit_threshold(const Fe5eUnitSnapshot *attacker);
 int32_t fe5e_stat_to_mod(uint8_t fe_stat);
 int32_t fe5e_proficiency_bonus(uint8_t level, bool is_promoted);
 
-/* BG3 weapon enhancement (+0/+1/+2/+3), per-weapon accuracy, unit weapon rank mastery, crit threshold, and effective/slayer modifiers */
-int32_t fe5e_weapon_enchant_bonus(uint8_t weapon_wexp, uint8_t weapon_might);
-int32_t fe5e_weapon_acc_bonus(uint16_t weapon_id);
-int32_t fe5e_rank_atk_bonus(uint8_t unit_weapon_wexp);
-int32_t fe5e_rank_dmg_bonus(uint8_t unit_weapon_wexp);
+/* BG3 weapon enhancement (+0/+1/+2/+3), per-weapon accuracy, unit weapon rank '+' mastery, crit threshold, and effective/slayer modifiers */
+int32_t            fe5e_weapon_enchant_bonus(uint8_t weapon_wexp, uint8_t weapon_might);
+int32_t            fe5e_weapon_acc_bonus(uint16_t weapon_id);
+Fe5eWeaponRankTier fe5e_wexp_to_rank_tier(uint8_t effective_wexp);
+const char        *fe5e_rank_tier_label(Fe5eWeaponRankTier tier);
+bool               fe5e_rank_tier_is_plus(Fe5eWeaponRankTier tier);
+uint8_t            fe5e_weapon_effective_req_wexp(uint16_t weapon_id, uint8_t weapon_wexp);
+Fe5eWeaponRankTier fe5e_weapon_mastery_tier(uint8_t unit_weapon_wexp, uint8_t weapon_req_wexp);
+int32_t            fe5e_rank_atk_bonus_ex(uint8_t unit_weapon_wexp, uint8_t weapon_req_wexp);
+int32_t            fe5e_rank_dmg_bonus_ex(uint8_t unit_weapon_wexp, uint8_t weapon_req_wexp);
+int32_t            fe5e_rank_atk_bonus(uint8_t unit_weapon_wexp);
+int32_t            fe5e_rank_dmg_bonus(uint8_t unit_weapon_wexp);
 int32_t fe5e_forge_dmg_bonus(uint8_t forge_mt_pips);
 int32_t fe5e_forge_hit_bonus(uint8_t forge_hit_pips);
 uint8_t fe5e_forge_crit_bonus(uint8_t forge_crit_pips);
@@ -282,5 +289,30 @@ int32_t fe5e_calc_pairup_shared_exp(int lead_exp, int lead_internal_lv, int part
 int32_t fe5e_calc_squad_median_level(const int *internal_levels, int count);
 int32_t fe5e_calc_camp_train_floor(const int *roster_ilvs, int count);
 int32_t fe5e_calc_camp_catchup_exp(int unit_internal_lv, int unit_cur_exp, int unit_displayed_lv, int unit_max_lv, int squad_median_lv);
+
+/* Remap vanilla Awakening weapon rank requirement / class base WEXP (1/16/36/61/91)
+ * to our padded 201-WEXP track (1/16/56/106/166); idempotent if already padded. */
+uint8_t fe5e_remap_vanilla_wexp_threshold(uint8_t raw_wexp);
+
+/* Remap vanilla Awakening PersonData+0x3E character starting WEXP (0..91) onto the
+ * padded 201-WEXP track, preserving exact original weapon rank (E/D/C/B/A) and
+ * intra-rank starting progress so recruits can always wield their default weapons. */
+uint8_t fe5e_remap_vanilla_person_wexp(uint8_t vanilla_wexp);
+
+/* Support Progression 2x Nerf & Visual Progress Bar helpers:
+ * - fe5e_double_support_threshold: doubles the required support points per rank (C/B/A/S,
+ *   rank_idx = 0..3) while preserving Awakening's +1 conversation-watch step and 99 sentinel.
+ * - fe5e_support_bar_progress: computes current rank (0..max_rank), max rank (0..4),
+ *   progress numerator/denominator toward next conversation, and whether next rank is ready. */
+uint8_t fe5e_double_support_threshold(uint8_t vanilla_thr, int rank_idx);
+bool fe5e_support_bar_progress(
+    uint8_t cur_pts,
+    const uint8_t thr[4],
+    int *out_cur_rank,
+    int *out_max_rank,
+    int *out_num,
+    int *out_den,
+    bool *out_ready
+);
 
 #endif /* FE5E_RULES_H */

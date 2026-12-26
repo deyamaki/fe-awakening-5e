@@ -14,12 +14,13 @@ extern bool fe5e_format_status_tooltip_slot(Context *ctx, int slot_id, char *out
 
 /*
  * Permanent guest UTF-16LE string pool:
- *   Slots 0..15  = dedicated fixed slots for Bottom-Screen Unit Stat Sheet tooltips
- *                  (0=Atk, 1=Bns/Hit, 2=Crit, 3=AC/Avo, 4=Mov, 5..11=Str/Mag/Skl/Spd/Lck/Def/Res)
+ *   Slots 0..19  = dedicated fixed slots for Bottom-Screen Unit Stat Sheet tooltips
+ *                  (0=Atk, 1=Bns/Hit, 2=Crit, 3=AC/Avo, 4=Mov, 5..11=Str/Mag/Skl/Spd/Lck/Def/Res,
+ *                   12..17=Sword/Lance/Axe/Bow/Tome/Staff Weapon Proficiency '+' mastery tooltips)
  *                  — NEVER overwritten by item text!
- *   Slots 16..63 = 48-slot rotating ring buffer for weapon/potion descriptions (MIID_H_*).
+ *   Slots 20..67 = 48-slot rotating ring buffer for weapon/potion descriptions (MIID_H_*).
  */
-#define FE5E_TEXT_RESERVED_SLOTS 16u
+#define FE5E_TEXT_RESERVED_SLOTS 20u
 #define FE5E_TEXT_RING_SLOTS     48u
 #define FE5E_TEXT_SLOTS          (FE5E_TEXT_RESERVED_SLOTS + FE5E_TEXT_RING_SLOTS)
 #define FE5E_TEXT_SLOT_BYTES     256u
@@ -128,7 +129,9 @@ void fe5e_text_refresh_status_tooltips(Context *ctx) {
     if (!cfg || !cfg->enable_5e_item_text || !cfg->enable_5e_forecast_ui) return;
 
     char desc[124];
-    for (int s = 0; s < 5; ++s) {
+    static const int live_slots[] = { 0, 1, 2, 3, 4, 12, 13, 14, 15, 16, 17 };
+    for (size_t i = 0; i < sizeof(live_slots) / sizeof(live_slots[0]); ++i) {
+        int s = live_slots[i];
         if (fe5e_format_status_tooltip_slot(ctx, s, desc, sizeof(desc))) {
             if (strcmp(g_last_fixed_text[s], desc) != 0) {
                 uint32_t slot = g_text_pool_addr + (uint32_t)s * FE5E_TEXT_SLOT_BYTES;

@@ -964,6 +964,7 @@ class Fe5eCreativeStudioWindow(Gtk.ApplicationWindow):
             ("enable_5e_saves", "Slice 1.8: Spell Saving Throws (DEX/WIS) & Damage Resistances"),
             ("disable_spd_double", "Slice 1.9: Disable SPD >= +5 Double Attacks (Brave Kept)"),
             ("enable_5e_healing", "Slice 1.10: 5e Healing Staves & Potions Dice Rolls"),
+            ("enable_5e_death_saves", "BG3: Downed State, Death Saving Throws & Help Revive"),
             ("enable_pairup_exp_share", "EXP: Pair-Up 50% Shared EXP (Level-Difference Scaled)"),
             ("enable_camp_catchup_exp", "EXP: Manual Camp Catch-Up ([Y] in Prep/Inventory -> Median - 2)"),
             ("disable_counterattacks", "Pillar 4: Remove Automatic Counterattacks (BG3 One-Sided)"),

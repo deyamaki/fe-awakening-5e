@@ -53,7 +53,11 @@ Fe5eUnitActionState *fe5e_actions_begin_turn_ex(Fe5eActionTable *t, uint32_t uni
     s->dash_pending       = 0u;
     s->dash_pending_bonus = 0;
     s->disengaged         = 0u;
+    s->ai_kited           = 0u;
     s->used_free_mask     = 0u;
+    s->paired_this_turn   = 0u;
+    s->switch_bns_pending = 0u;
+    s->switch_orig_lead   = 0u;
     return s;
 }
 
@@ -113,6 +117,34 @@ void fe5e_actions_transfer_switch_ex(Fe5eActionTable *t, uint32_t old_lead, uint
     old_s = fe5e_actions_find(t, old_lead);
     if (!old_s) return;
 
+    int8_t eff_max = (new_max_mov >= 0) ? new_max_mov : saved.max_mov;
+    /* Once any movement has been spent this turn, switching from a lower-Mov unit to a
+     * higher-Mov partner (e.g. Chrom -> Frederick) must NEVER grant extra free movement! */
+    if (saved.mov_spent_f > 0.05f || saved.mov_spent > 0) {
+        float old_rem = fe5e_actions_remaining_mov_f(&saved, saved.max_mov);
+        float new_tot = (float)(eff_max + saved.mov_bonus);
+        float min_spent_f = new_tot - old_rem;
+        if (min_spent_f > saved.mov_spent_f) {
+            saved.mov_spent_f = min_spent_f;
+            int ispent = (int)(min_spent_f + 0.001f);
+            if (ispent > 30) ispent = 30;
+            saved.mov_spent = (int8_t)ispent;
+        }
+    }
+
+    /* Temporary BNS reserve on Switch:
+     *   - Initiating a Switch from orig_lead temporarily reserves 1 BNS (blocks other Bonus Actions).
+     *   - Switching BACK to switch_orig_lead clears the reserve and refunds BNS immediately! */
+    if (saved.switch_bns_pending == 0u) {
+        if (saved.bonus_actions_left > 0u) {
+            saved.switch_bns_pending = 1u;
+            saved.switch_orig_lead   = old_lead;
+        }
+    } else if (new_lead == saved.switch_orig_lead) {
+        saved.switch_bns_pending = 0u;
+        saved.switch_orig_lead   = 0u;
+    }
+
     old_s->unit_ptr           = new_lead;
     old_s->actions_max        = new_max_actions;
     old_s->actions_left       = new_left;
@@ -121,13 +153,17 @@ void fe5e_actions_transfer_switch_ex(Fe5eActionTable *t, uint32_t old_lead, uint
     old_s->mov_spent          = saved.mov_spent;
     old_s->mov_spent_f        = saved.mov_spent_f;
     old_s->mov_bonus          = saved.mov_bonus;
-    old_s->max_mov            = (new_max_mov >= 0) ? new_max_mov : saved.max_mov;
+    old_s->max_mov            = eff_max;
     old_s->acted_this_turn    = saved.acted_this_turn;
     old_s->dashed             = saved.dashed;
     old_s->dash_pending       = saved.dash_pending;
     old_s->dash_pending_bonus = saved.dash_pending_bonus;
     old_s->disengaged         = saved.disengaged;
+    old_s->ai_kited           = saved.ai_kited;
     old_s->used_free_mask     = saved.used_free_mask;
+    old_s->paired_this_turn   = saved.paired_this_turn;
+    old_s->switch_bns_pending = saved.switch_bns_pending;
+    old_s->switch_orig_lead   = saved.switch_orig_lead;
 }
 
 void fe5e_actions_transfer_switch(Fe5eActionTable *t, uint32_t old_lead, uint32_t new_lead, int8_t new_max_mov) {
@@ -168,6 +204,7 @@ Fe5eActionCost fe5e_actions_classify_mind(uint8_t mind_id, uint16_t item_id, boo
     case FE5E_MIND_ATTACK:
     case FE5E_MIND_DANCE:
     case FE5E_MIND_PAIR_UP:
+    case FE5E_MIND_HELP:
         return FE5E_COST_ACTION;
 
     case FE5E_MIND_STAFF:
@@ -200,6 +237,86 @@ uint8_t fe5e_actions_effective_actions_left(const Fe5eUnitActionState *s) {
     return s->actions_left;
 }
 
+uint8_t fe5e_actions_effective_bonus_left(const Fe5eUnitActionState *s) {
+    if (!s) return 1u;
+    if (s->switch_bns_pending != 0u) {
+        return (s->bonus_actions_left > 0u) ? (uint8_t)(s->bonus_actions_left - 1u) : 0u;
+    }
+    return s->bonus_actions_left;
+}
+
+bool fe5e_actions_can_switch(const Fe5eUnitActionState *s) {
+    if (s && s->paired_this_turn != 0u) return false;
+    if (!fe5e_actions_can_pay(s, FE5E_COST_ACTION)) return false;
+    if (s && s->switch_bns_pending != 0u) return true; /* Always allow switching BACK to original lead */
+    return fe5e_actions_effective_bonus_left(s) > 0u;
+}
+
+bool fe5e_actions_commit_switch_bns(Fe5eUnitActionState *s) {
+    if (!s || s->switch_bns_pending == 0u) return false;
+    if (s->bonus_actions_left > 0u) {
+        s->bonus_actions_left--;
+    }
+    s->switch_bns_pending = 0u;
+    s->switch_orig_lead   = 0u;
+    return true;
+}
+
+bool fe5e_actions_lead_can_pay_pairup(
+    const Fe5eUnitActionState *lead_st,
+    int8_t lead_full_mov,
+    Fe5ePairUpLeadCost mode,
+    bool lead_already_done
+) {
+    if (lead_already_done) return true;
+    if (mode == FE5E_PAIRUP_COST_BONUS) {
+        return fe5e_actions_effective_bonus_left(lead_st) > 0u;
+    }
+    /* FE5E_PAIRUP_COST_HALF_MOV: Lead must have >= 50% of max movement left (or 0 ACT left) */
+    if (!lead_st) return (lead_full_mov > 0);
+    if (lead_st->actions_left == 0u) return true;
+    float half_mov = 0.5f * (float)(lead_full_mov > 0 ? lead_full_mov : 0);
+    return fe5e_actions_remaining_mov_f(lead_st, lead_full_mov) + 0.05f >= half_mov;
+}
+
+Fe5ePairUpLeadCost fe5e_actions_apply_pairup_lead_cost(
+    Fe5eUnitActionState *lead_st,
+    int8_t lead_full_mov,
+    Fe5ePairUpLeadCost preferred_mode,
+    bool lead_already_done
+) {
+    if (!lead_st) return preferred_mode;
+    lead_st->paired_this_turn = 1u;
+    if (lead_already_done) return preferred_mode;
+
+    Fe5ePairUpLeadCost mode = preferred_mode;
+    if (!fe5e_actions_lead_can_pay_pairup(lead_st, lead_full_mov, mode, false)) {
+        Fe5ePairUpLeadCost alt = (mode == FE5E_PAIRUP_COST_BONUS)
+                               ? FE5E_PAIRUP_COST_HALF_MOV
+                               : FE5E_PAIRUP_COST_BONUS;
+        if (fe5e_actions_lead_can_pay_pairup(lead_st, lead_full_mov, alt, false)) {
+            mode = alt;
+        } else {
+            /* Exhausted lead (0 BNS & < 50% Mov): drain remaining mov to 0 cleanly */
+            mode = FE5E_PAIRUP_COST_HALF_MOV;
+        }
+    }
+
+    if (mode == FE5E_PAIRUP_COST_BONUS) {
+        if (lead_st->bonus_actions_left > 0u) {
+            lead_st->bonus_actions_left--;
+        }
+        lead_st->switch_bns_pending = 0u;
+        lead_st->switch_orig_lead   = 0u;
+    } else {
+        float half_mov = 0.5f * (float)(lead_full_mov > 0 ? lead_full_mov : 0);
+        if (half_mov > 0.0f) {
+            fe5e_actions_spend_mov_f(lead_st, half_mov, lead_full_mov);
+        }
+    }
+    return mode;
+}
+
 bool fe5e_actions_can_pay(const Fe5eUnitActionState *s, Fe5eActionCost cost) {
     if (!s) return true;
     switch (cost) {
@@ -209,7 +326,7 @@ bool fe5e_actions_can_pay(const Fe5eUnitActionState *s, Fe5eActionCost cost) {
     case FE5E_COST_ACTION:
         return fe5e_actions_effective_actions_left(s) > 0u;
     case FE5E_COST_BONUS:
-        return s->bonus_actions_left > 0u;
+        return fe5e_actions_effective_bonus_left(s) > 0u;
     default:
         return true;
     }
@@ -280,6 +397,7 @@ bool fe5e_actions_apply_dash(Fe5eUnitActionState *s, int8_t move_cost, int8_t fu
         s->mov_spent = (int8_t)ns;
     }
     s->actions_left--;
+    fe5e_actions_commit_switch_bns(s);
     s->dashed = 1u;
     s->dash_pending = 0u;
     s->dash_pending_bonus = 0;
@@ -323,6 +441,7 @@ bool fe5e_actions_cancel_dash_preview(Fe5eUnitActionState *s) {
 bool fe5e_actions_commit_dash_preview(Fe5eUnitActionState *s) {
     if (!s || s->dash_pending == 0u) return false;
     if (s->actions_left > 0u) s->actions_left--;
+    fe5e_actions_commit_switch_bns(s);
     s->dashed             = 1u;
     s->dash_pending       = 0u;
     s->dash_pending_bonus = 0;
@@ -351,9 +470,33 @@ bool fe5e_actions_apply_disengage(Fe5eUnitActionState *s, int8_t move_cost, int8
         s->mov_spent = (int8_t)ns;
     }
     s->actions_left--;
+    fe5e_actions_commit_switch_bns(s);
     s->disengaged = 1u;
     if (s->acted_this_turn < 255u) s->acted_this_turn++;
     return true;
+}
+
+bool fe5e_actions_apply_help(Fe5eUnitActionState *s, int8_t move_cost, int8_t full_mov) {
+    if (!s || s->actions_left == 0u) return false;
+    if (full_mov >= 0) s->max_mov = full_mov;
+    if (move_cost > 0) {
+        int tot = (int)fe5e_actions_total_mov(s, full_mov);
+        int ns = (int)s->mov_spent + (int)move_cost;
+        if (ns > tot) ns = tot;
+        s->mov_spent = (int8_t)ns;
+    }
+    s->actions_left--;
+    fe5e_actions_commit_switch_bns(s);
+    if (s->acted_this_turn < 255u) s->acted_this_turn++;
+    return true;
+}
+
+void fe5e_actions_apply_revived_bonus_only(Fe5eUnitActionState *s) {
+    if (!s) return;
+    s->actions_left       = 0u;
+    s->bonus_actions_left = 1u;
+    s->dash_pending       = 0u;
+    s->dash_pending_bonus = 0;
 }
 
 void fe5e_actions_mark_free_used(Fe5eUnitActionState *s, uint8_t mask) {
@@ -575,11 +718,14 @@ bool fe5e_actions_consume(
     if (cost == FE5E_COST_END_TURN) {
         s->actions_left = 0u;
         s->bonus_actions_left = 0u;
+        s->switch_bns_pending = 0u;
+        s->switch_orig_lead   = 0u;
         return true;
     }
 
     if (cost == FE5E_COST_ACTION) {
         if (s->actions_left > 0u) s->actions_left--;
+        fe5e_actions_commit_switch_bns(s);
     } else if (cost == FE5E_COST_BONUS) {
         if (s->bonus_actions_left > 0u) s->bonus_actions_left--;
     }
@@ -592,7 +738,7 @@ bool fe5e_actions_consume(
     }
 
     /* Action is spent (actions_left == 0) */
-    if (s->bonus_actions_left > 0u) {
+    if (fe5e_actions_effective_bonus_left(s) > 0u) {
         if (manual_end_turn) {
             return false;
         }
