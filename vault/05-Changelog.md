@@ -2,12 +2,23 @@
 doc_type: changelog
 pillar: core
 status: active
-updated: 2026-12-25
+updated: 2026-12-26
 tags:
   - changelog
 ---
 
 # Changelog
+
+## 2026-12-26 — Hotfix: Vertical Submenu Layout & Zero-Flash Static 2-Layer B-Cancel Restore (`v0.2.1`, 136 Active Hooks)
+
+- **Fixed Horizontal Cascading Submenus (`src/hooks/fe5e_submenu.c`):**
+  - Restored vertical `MapMenu` layout (`sub + 0x78 = 0`, `sub + 0xD0 = 0xFFFFFFF2` / `-14`) in `fe5e_submenu_open()` while preserving `MapItemSubMenu`'s `0x12C`-byte sentinel fields (`+0x120 = -1`, `+0x124 = 0xFF`). In `v0.2.0`, copying `+0x78 = 1` from `f_002E7C68` (`MapMenuSmall::Ctor`) had inadvertently enabled Awakening's horizontal-row menu mode on all grouped submenus.
+- **Fixed 2-Layer B-Cancel Restoration, Zero-Flash Static Draw & Heap-Reuse Label Safety (`include/fe5e_submenu.h`, `src/hooks/fe5e_submenu.c`, `src/hooks/fe5e_action_hooks.c`, `hooks.json` #135 `f_002E1CF8` & #136 `f_003DFC08`):**
+  - Guarded `g_cat_return` with `source_menu` and `fe5e_submenu_is_deferred_breaking()` so 2-layer deferred menu teardown (`Pair Up` / `Throw`) never consumes or clears return state before the reopened `MapUnitCommand` arrives.
+  - Added full 2-layer instant restoration (`sub_layer1_idx`): pressing **`B`** from Pair Up Target Select or 3D Throw Aiming drops directly back onto the exact Layer-1 option selected (`-50% Move` / `Bonus Action` / thrown item), stepping back one layer per `B` press (`L1 → Action → Main`), while Free `Item` / `Trade` / `Convoy` continue returning cleanly to the Main Menu.
+  - Unified `fe5e_submenu_open()` to always run Awakening's native `sub->vtable[+0x30]` (`Menu::RebuildLayout`) synchronously on Frame 0 before `menu_translate_xy()`, eliminating detached Layer-1 gaps on normal opens as well as 1-frame cascade delays on instant restores.
+  - Hooked **`f_002E1CF8`** (#135 `MapMenu::Draw`) and **`f_003DFC08`** (#136 `Menu::Draw`) to suppress drawing the unshifted/unfolding parent during pending `B`-cancel restore and lock `unfold (+0xA8) = 1.0f` before Draw on instant-restored submenus so the restored menu appears completely static with zero unfolding slits or pop-in.
+  - Fixed closing-frame `"Rally"` label flicker and heap-reused item pointer collisions by checking top-level category items first, zeroing `g_stack` on parent menu init/close, and verifying `obj->owner_menu (+0x0C) == g_stack[l].sub_menu`.
 
 ## 2026-12-25 — BG3 Item Throwing (`Action → Throw` Potions & Half-Strength Splash Tonics, 134 Active Hooks)
 

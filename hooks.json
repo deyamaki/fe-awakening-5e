@@ -804,6 +804,18 @@
       "subsystem": "combat",
       "description": "Unit::GetStat — applies map-scoped BG3 thrown half-strength Tonic splash buffs (+1 Str..Res) to effective stat queries",
       "source": "src/hooks/fe5e_combat_trace_hooks.c"
+    },
+    {
+      "symbol": "f_002E1CF8",
+      "subsystem": "ui",
+      "description": "MapMenu::Draw — suppresses unshifted/unfolding parent flash during B-cancel restore and forces full static unfold (1.0f) on instant-restored stacked submenus",
+      "source": "src/hooks/fe5e_submenu.c"
+    },
+    {
+      "symbol": "f_003DFC08",
+      "subsystem": "ui",
+      "description": "Menu::Draw — companion draw guard for base Menu instances during zero-flash instant B-cancel restore",
+      "source": "src/hooks/fe5e_submenu.c"
     }
   ]
 }

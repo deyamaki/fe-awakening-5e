@@ -52,6 +52,11 @@ void fe5e_submenu_on_parent_menu_close(uint32_t menu_proc);
  * Returns true if spawned cleanly (caller should return 0x0100 from parent Decide). */
 bool fe5e_submenu_open(Context *ctx, const Fe5eSubMenuSpec *spec);
 
+/* Helpers for 2-layer instant B-cancel restoration & deferred-break detection. */
+uint32_t fe5e_submenu_get_top_menu(void);
+void     fe5e_submenu_set_top_clicked_item(int item_idx);
+bool     fe5e_submenu_is_deferred_breaking(void);
+
 /* Per-frame Menu::Tick drivers (called from f_003D7D8C for every ticking Menu*).
  * on_menu_tick_pre returns true if the menu was cleanly broken (caller skips __orig). */
 bool fe5e_submenu_on_menu_tick_pre(Context *ctx, uint32_t menu_proc);

@@ -15,8 +15,11 @@
 /* Native Awakening helper functions */
 extern void __orig_f_003D745C(Context *ctx); /* Menu::DrawFingerCursor(menu, x, y, anim_t) */
 extern void __orig_f_003D73CC(Context *ctx); /* Menu::DrawWindow(menu, x, y, w, h) */
+extern void __orig_f_002E1CF8(Context *ctx); /* MapMenu::Draw(menu) */
+extern void __orig_f_003DFC08(Context *ctx); /* Menu::Draw(menu) */
 extern void __orig_f_001F4290(Context *ctx); /* StatusScreen::TickHelp(ss) -> HelpManager at ss+0x13C */
 extern void __orig_f_002DF200(Context *ctx); /* HelpManager::Draw(hm) */
+extern bool fe5e_actions_is_pending_menu_restore(uint32_t menu_proc);
 extern void recomp_call(Context *ctx);       /* Indirect guest call dispatcher */
 extern void f_0031521C(Context *ctx); /* Heap::Alloc(size) -> void* */
 extern void f_00313EDC(Context *ctx); /* MemZero(ptr, size) */
@@ -100,6 +103,7 @@ static Fe5eSubMenuLayer g_stack[FE5E_SUBMENU_MAX_DEPTH];
 static int              g_depth = 0;
 static Fe5eReturnAnim   g_ret;
 static uint32_t         g_deferred_break_menu = 0u;
+static bool             g_breaking_deferred   = false;
 
 /* Persistent guest heap pool: 6144B per layer * 2 layers = 12288B */
 #define SUB_LAYER_SLICE_BYTES 6144u
@@ -301,28 +305,50 @@ static float ease_out_cubic(float t) {
     return 1.0f - inv * inv * inv;
 }
 
-/* Translate a live Awakening Menu (window box + all item rects + finger cursor) horizontally by dx px */
-static void menu_translate_x(Context *ctx, uint32_t menu, int32_t dx) {
-    if (menu < 0x00100000u || dx == 0) return;
-    int32_t cur_x = (int32_t)sub_rd32(ctx, menu + 0x58u);
-    sub_wr32(ctx, menu + 0x58u, (uint32_t)(cur_x + dx));
+/* Translate a live Awakening Menu (window box + all item rects + finger cursor) by (dx, dy) px */
+static void menu_translate_xy(Context *ctx, uint32_t menu, int32_t dx, int32_t dy) {
+    if (menu < 0x00100000u || (dx == 0 && dy == 0)) return;
+    if (dx != 0) {
+        int32_t cur_x = (int32_t)sub_rd32(ctx, menu + 0x58u);
+        sub_wr32(ctx, menu + 0x58u, (uint32_t)(cur_x + dx));
+    }
+    if (dy != 0) {
+        int32_t cur_y = (int32_t)sub_rd32(ctx, menu + 0x5Cu);
+        sub_wr32(ctx, menu + 0x5Cu, (uint32_t)(cur_y + dy));
+    }
 
-    /* Shift every item's screen X so labels & selection highlight glide in lockstep with the frame */
+    /* Shift every item's screen (X, Y) so labels & selection highlight move in lockstep with the frame */
     uint32_t items_ptr = sub_rd32(ctx, menu + 0x30u);
     int32_t  item_cnt  = (int32_t)sub_rd32(ctx, menu + 0x34u);
     if (items_ptr >= 0x00100000u && item_cnt > 0 && item_cnt <= 32) {
         for (int32_t i = 0; i < item_cnt; ++i) {
             uint32_t it = sub_rd32(ctx, items_ptr + (uint32_t)i * 4u);
             if (it >= 0x00100000u) {
-                int32_t ix = (int32_t)sub_rd32(ctx, it + 0x10u);
-                sub_wr32(ctx, it + 0x10u, (uint32_t)(ix + dx));
+                if (dx != 0) {
+                    int32_t ix = (int32_t)sub_rd32(ctx, it + 0x10u);
+                    sub_wr32(ctx, it + 0x10u, (uint32_t)(ix + dx));
+                }
+                if (dy != 0) {
+                    int32_t iy = (int32_t)sub_rd32(ctx, it + 0x14u);
+                    sub_wr32(ctx, it + 0x14u, (uint32_t)(iy + dy));
+                }
             }
         }
     }
 
-    /* Shift cached finger cursor X so dimmed ancestor cursors slide smoothly together */
-    int32_t cx = (int32_t)sub_rd32(ctx, menu + 0xF0u);
-    sub_wr32(ctx, menu + 0xF0u, (uint32_t)(cx + dx));
+    /* Shift cached finger cursor (X, Y) so dimmed ancestor cursors move smoothly together */
+    if (dx != 0) {
+        int32_t cx = (int32_t)sub_rd32(ctx, menu + 0xF0u);
+        sub_wr32(ctx, menu + 0xF0u, (uint32_t)(cx + dx));
+    }
+    if (dy != 0) {
+        int32_t cy = (int32_t)sub_rd32(ctx, menu + 0xF4u);
+        sub_wr32(ctx, menu + 0xF4u, (uint32_t)(cy + dy));
+    }
+}
+
+static void menu_translate_x(Context *ctx, uint32_t menu, int32_t dx) {
+    menu_translate_xy(ctx, menu, dx, 0);
 }
 
 /* Translate all ancestor menus of layer `layer_idx` horizontally by dx px in lockstep */
@@ -342,6 +368,27 @@ static void translate_ancestors_x(Context *ctx, int layer_idx, int32_t dx) {
 static bool find_item_in_stack(uint32_t obj, int *out_layer, int *out_idx) {
     if (g_depth <= 0 || obj < 0x00100000u) return false;
     for (int l = g_depth - 1; l >= 0; --l) {
+        for (int i = 0; i < g_stack[l].item_count; ++i) {
+            if (g_stack[l].item_objs[i] == obj) {
+                if (out_layer) *out_layer = l;
+                if (out_idx)   *out_idx   = i;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/* Search all stack slots (including a just-popped closing layer) for text labels so a closing
+ * submenu never falls back to the reused Cheer vtable's "Rally" string during its close frame!
+ * Verifies obj's owner menu (+0x0C) == g_stack[l].sub_menu so heap-reused item addresses in a
+ * brand-new MapUnitCommand can NEVER collide with a stale popped submenu item! */
+static bool find_item_in_stack_for_text(Context *ctx, uint32_t obj, int *out_layer, int *out_idx) {
+    if (!ctx || obj < 0x00100000u) return false;
+    uint32_t owner_menu = sub_rd32(ctx, obj + 0x0Cu);
+    for (int l = FE5E_SUBMENU_MAX_DEPTH - 1; l >= 0; --l) {
+        if (g_stack[l].sub_menu < 0x00100000u) continue;
+        if (owner_menu >= 0x00100000u && owner_menu != g_stack[l].sub_menu) continue;
         for (int i = 0; i < g_stack[l].item_count; ++i) {
             if (g_stack[l].item_objs[i] == obj) {
                 if (out_layer) *out_layer = l;
@@ -386,25 +433,45 @@ void fe5e_submenu_on_map_start(void) {
     g_depth = 0;
     memset(&g_ret, 0, sizeof(g_ret));
     g_deferred_break_menu = 0u;
+    g_breaking_deferred   = false;
 }
 
 void fe5e_submenu_on_parent_menu_init(Context *ctx, uint32_t menu_proc) {
     (void)ctx;
     if (menu_proc < 0x00100000u) return;
-    /* Clear any stale submenu/return animation whenever a brand-new Unit Command Menu opens */
+    /* Clear any stale submenu/return animation & old item pointers whenever a new MapUnitCommand opens */
+    memset(g_stack, 0, sizeof(g_stack));
     g_depth      = 0;
     g_ret.active = false;
     g_deferred_break_menu = 0u;
+    g_breaking_deferred   = false;
 }
 
 void fe5e_submenu_on_parent_menu_close(uint32_t menu_proc) {
     if (menu_proc == 0u ||
         (g_depth > 0 && menu_proc == g_stack[0].parent_menu) ||
         (g_ret.active && menu_proc == g_ret.wake_menu)) {
+        memset(g_stack, 0, sizeof(g_stack));
         g_depth      = 0;
         g_ret.active = false;
         g_deferred_break_menu = 0u;
     }
+}
+
+uint32_t fe5e_submenu_get_top_menu(void) {
+    return (g_depth > 0) ? g_stack[g_depth - 1].sub_menu : 0u;
+}
+
+void fe5e_submenu_set_top_clicked_item(int item_idx) {
+    if (g_depth <= 0) return;
+    Fe5eSubMenuLayer *L = &g_stack[g_depth - 1];
+    if (item_idx >= 0 && item_idx < L->item_count) {
+        L->clicked_item_obj = L->item_objs[item_idx];
+    }
+}
+
+bool fe5e_submenu_is_deferred_breaking(void) {
+    return g_breaking_deferred || (g_deferred_break_menu >= 0x00100000u);
 }
 
 bool fe5e_submenu_open(Context *ctx, const Fe5eSubMenuSpec *spec) {
@@ -482,15 +549,15 @@ bool fe5e_submenu_open(Context *ctx, const Fe5eSubMenuSpec *spec) {
     }
 
     sub_call(ctx, 0x00313EDCu, f_00313EDC, sub, 0x12Cu, 0u);
-    /* Match native MapItemSubMenu::Create (FUN_001da3fc -> f_002E7C68) without duplicate open SFX:
-     * Menu::Ctor + MapMenuSmall fields (+0x120=-1, +0x124=0xFF, +0x78=1, +0xD0=0, +0x4C|=0x10). */
+    /* Match vertical MapMenu layout (+0x78=0 vertical, +0xB8..+0xC0=0, +0xD0=-14) while
+     * keeping MapItemSubMenu (0x12C) sentinel fields (+0x120=-1, +0x124=0xFF) valid! */
     sub_call(ctx, 0x002FFC28u, f_002FFC28, sub, 0u, 0u);
     sub_wr32(ctx, sub + 0x00u,  FE_VTABLE_MAP_SUB_MENU);
-    sub_wr32(ctx, sub + 0x78u,  1u);
+    sub_wr32(ctx, sub + 0x78u,  0u);
     sub_wr32(ctx, sub + 0xB8u,  0u);
     sub_wr32(ctx, sub + 0xBCu,  0u);
     sub_wr32(ctx, sub + 0xC0u,  0u);
-    sub_wr32(ctx, sub + 0xD0u,  0u);
+    sub_wr32(ctx, sub + 0xD0u,  0xFFFFFFF2u);
     sub_wr32(ctx, sub + 0x120u, 0xFFFFFFFFu);
     sub_wr8 (ctx, sub + 0x124u, 0xFFu);
 
@@ -548,16 +615,37 @@ bool fe5e_submenu_open(Context *ctx, const Fe5eSubMenuSpec *spec) {
     sub_wr32(ctx, sub + 0x4Cu, sub_rd32(ctx, sub + 0x4Cu) | 0x04000010u);
     sub_wr32(ctx, sub + 0x110u, 0u);
 
-    /* Measure exact submenu width from MapUnitCommandItem::GetWidth + border pad */
-    int32_t max_item_w = 0;
-    for (int i = 0; i < spec->item_count; ++i) {
-        int32_t w = (int32_t)sub_call(ctx, 0x001DB8D4u, f_001DB8D4, objs[i], 0u, 0u);
-        if (w > max_item_w) max_item_w = w;
+    /* Always invoke Awakening's native Menu::RebuildLayout (vtable[+0x30], the exact call
+     * Menu::Tick executes at 0x003D7DD0 when bit 0x10000000 is set) synchronously on frame 0
+     * while sub+0x58/+0x5C/+0x60/+0x64 are unset (-1). This guarantees exact matching window &
+     * item widths (+0x60 vs item+0x18), zero detached Layer-1 gaps, and zero first-tick jumps
+     * for BOTH normal animated open AND instant B-cancel restore! */
+    int32_t est_sw = 0;
+    int32_t exact_sh = 0;
+    {
+        uint32_t flags = sub_rd32(ctx, sub + 0x4Cu);
+        uint32_t vt    = sub_rd32(ctx, sub + 0x00u);
+        uint32_t fn    = (vt >= 0x00100000u) ? sub_rd32(ctx, vt + 0x30u) : 0u;
+        if (fn >= 0x00100000u) {
+            uint32_t arg1 = ((flags & 0x20000000u) != 0u) ? 1u : 0u;
+            uint32_t arg2 = ((flags & 0x40000000u) != 0u) ? 1u : 0u;
+            sub_call(ctx, fn, recomp_call, sub, arg1, arg2);
+        }
+        est_sw   = (int32_t)sub_rd32(ctx, sub + 0x60u);
+        exact_sh = (int32_t)sub_rd32(ctx, sub + 0x64u);
     }
-    int32_t pad_x = (int32_t)sub_rd32(ctx, sub + 0xB8u);
-    if (pad_x <= 0 || pad_x > 32) pad_x = 8;
-    int32_t est_sw = max_item_w + pad_x * 2;
-    if (est_sw < 92) est_sw = 92;
+    bool has_exact_layout = (est_sw > 16);
+    if (!has_exact_layout) {
+        int32_t max_item_w = 0;
+        for (int i = 0; i < spec->item_count; ++i) {
+            int32_t w = (int32_t)sub_call(ctx, 0x001DB8D4u, f_001DB8D4, objs[i], 0u, 0u);
+            if (w > max_item_w) max_item_w = w;
+        }
+        int32_t pad_x = (int32_t)sub_rd32(ctx, sub + 0xB8u);
+        if (pad_x <= 0 || pad_x > 32) pad_x = 8;
+        est_sw = max_item_w + pad_x * 2;
+        if (est_sw < 92) est_sw = 92;
+    }
     L->est_sw = est_sw;
 
     int32_t px = (int32_t)sub_rd32(ctx, parent_menu + 0x58u);
@@ -587,7 +675,7 @@ bool fe5e_submenu_open(Context *ctx, const Fe5eSubMenuSpec *spec) {
             }
         }
     }
-    int32_t est_sh = spec->item_count * 20 + sub_pad_y * 2;
+    int32_t est_sh = (exact_sh > 16) ? exact_sh : (spec->item_count * 20 + sub_pad_y * 2);
     if (sy < 6) { sy = 6; row_aligned = false; }
     if (sy + est_sh > SUB_SCREEN_H - 6) { sy = SUB_SCREEN_H - 6 - est_sh; row_aligned = false; }
 
@@ -599,12 +687,15 @@ bool fe5e_submenu_open(Context *ctx, const Fe5eSubMenuSpec *spec) {
     L->shifted         = (push_dx < 0);
     L->sub_target_x    = px + push_dx + pw + SUB_CONNECT_OFFSET_X;
     L->sub_y           = sy;
-    L->sub_first_tick  = true;
+    L->sub_first_tick  = !has_exact_layout;
     L->row_aligned     = row_aligned;
     L->open_start_ms   = sub_now_ms();
 
+    int32_t cur_x = (int32_t)sub_rd32(ctx, sub + 0x58u);
+    int32_t cur_y = (int32_t)sub_rd32(ctx, sub + 0x5Cu);
     if (spec->instant) {
-        /* Instant B-cancel restore: settle ancestors & submenu in place on frame 0 with zero slide/unfold! */
+        /* Instant B-cancel restore: shift ancestors & move natively laid-out submenu directly to
+         * its final connected (sub_target_x, sy) on frame 0 with 100% unfold & full brightness! */
         if (push_dx != 0) {
             translate_ancestors_x(ctx, layer_idx, push_dx);
             L->push_applied_dx = push_dx;
@@ -615,8 +706,12 @@ bool fe5e_submenu_open(Context *ctx, const Fe5eSubMenuSpec *spec) {
         L->sub_cur_x        = L->sub_target_x;
         L->sub_cursor_alpha = 1.0f;
         L->open_done        = true;
-        sub_wr32(ctx, sub + 0x58u, (uint32_t)L->sub_target_x);
-        sub_wr32(ctx, sub + 0x5Cu, (uint32_t)sy);
+        if (has_exact_layout) {
+            menu_translate_xy(ctx, sub, L->sub_target_x - cur_x, sy - cur_y);
+        } else {
+            sub_wr32(ctx, sub + 0x58u, (uint32_t)L->sub_target_x);
+            sub_wr32(ctx, sub + 0x5Cu, (uint32_t)sy);
+        }
         sub_wr32(ctx, sub + 0xA8u, sub_f2u(1.0f));
         sub_wr32(ctx, sub + 0xACu, 255u);
     } else {
@@ -629,8 +724,12 @@ bool fe5e_submenu_open(Context *ctx, const Fe5eSubMenuSpec *spec) {
             L->sub_start_x = L->sub_target_x - 8; /* Emerge smoothly outward from parent edge */
         }
         L->sub_cur_x = L->sub_start_x;
-        sub_wr32(ctx, sub + 0x58u, (uint32_t)L->sub_start_x);
-        sub_wr32(ctx, sub + 0x5Cu, (uint32_t)sy);
+        if (has_exact_layout) {
+            menu_translate_xy(ctx, sub, L->sub_start_x - cur_x, sy - cur_y);
+        } else {
+            sub_wr32(ctx, sub + 0x58u, (uint32_t)L->sub_start_x);
+            sub_wr32(ctx, sub + 0x5Cu, (uint32_t)sy);
+        }
     }
 
     fe5e_log_cat(
@@ -646,7 +745,9 @@ bool fe5e_submenu_on_menu_tick_pre(Context *ctx, uint32_t menu_proc) {
     if (!ctx || menu_proc < 0x00100000u) return false;
     if (g_deferred_break_menu >= 0x00100000u && menu_proc == g_deferred_break_menu) {
         g_deferred_break_menu = 0u;
+        g_breaking_deferred   = true;
         sub_call(ctx, 0x0030FCA8u, f_0030FCA8, menu_proc, 0u, 0u);
+        g_breaking_deferred   = false;
         return true;
     }
     return false;
@@ -887,17 +988,15 @@ bool fe5e_submenu_handle_usability(Context *ctx, uint32_t obj, uint32_t *out_ret
 }
 
 bool fe5e_submenu_handle_get_name(Context *ctx, uint32_t obj, uint32_t *out_ptr) {
-    (void)ctx;
     int l_idx = 0, idx = 0;
-    if (!find_item_in_stack(obj, &l_idx, &idx)) return false;
+    if (!find_item_in_stack_for_text(ctx, obj, &l_idx, &idx)) return false;
     if (out_ptr) *out_ptr = g_stack[l_idx].str_name_addrs[idx];
     return true;
 }
 
 bool fe5e_submenu_handle_get_help(Context *ctx, uint32_t obj, uint32_t *out_ptr) {
-    (void)ctx;
     int l_idx = 0, idx = 0;
-    if (!find_item_in_stack(obj, &l_idx, &idx)) return false;
+    if (!find_item_in_stack_for_text(ctx, obj, &l_idx, &idx)) return false;
     if (out_ptr) *out_ptr = g_stack[l_idx].str_help_addrs[idx];
     return true;
 }
@@ -1091,6 +1190,51 @@ void f_003D745C(Context *ctx) {
         }
     }
     __orig_f_003D745C(ctx);
+}
+
+/* ============================================================================
+ * Hooks: f_002E1CF8 (MapMenu::Draw) & f_003DFC08 (Menu::Draw)
+ *
+ * 1. While MapUnitCommand is still running its pre-Tick open frames before
+ *    fe5e_actions_on_menu_tick restores the stacked submenu(s), suppress drawing
+ *    so the unshifted/unfolding Main Menu never flashes on the right side!
+ * 2. For any instant-restored submenu (L->open_done == true), force unfold (+0xA8)
+ *    to 1.0f right before Draw reads it so Awakening's native 5-frame unfold ramp
+ *    never draws thin empty slits on frame 0 — all layers appear static & crisp!
+ * ============================================================================ */
+static bool fe5e_submenu_on_menu_draw_pre(Context *ctx, uint32_t menu_proc) {
+    if (!ctx || menu_proc < 0x00100000u) return false;
+    if (fe5e_actions_is_pending_menu_restore(menu_proc)) {
+        return true; /* Hide parent until instant B-cancel restore settles all stacked layers */
+    }
+    if (g_depth > 0 && menu_proc == g_stack[0].parent_menu && g_stack[0].open_done) {
+        sub_wr32(ctx, menu_proc + 0xA8u, sub_f2u(1.0f));
+        sub_wr32(ctx, menu_proc + 0xACu, 144u);
+    }
+    int l_idx = find_layer_by_menu(menu_proc);
+    if (l_idx >= 0 && g_stack[l_idx].open_done) {
+        sub_wr32(ctx, menu_proc + 0xA8u, sub_f2u(1.0f));
+        if (!(g_ret.active && menu_proc == g_ret.wake_menu)) {
+            sub_wr32(ctx, menu_proc + 0xACu, (l_idx == g_depth - 1) ? 255u : 144u);
+        }
+    }
+    return false;
+}
+
+void f_002E1CF8(Context *ctx) {
+    if (ctx->r[15] == 0x002E1CF8u && fe5e_submenu_on_menu_draw_pre(ctx, ctx->r[0])) {
+        ctx->r[15] = ctx->r[14];
+        return;
+    }
+    __orig_f_002E1CF8(ctx);
+}
+
+void f_003DFC08(Context *ctx) {
+    if (ctx->r[15] == 0x003DFC08u && fe5e_submenu_on_menu_draw_pre(ctx, ctx->r[0])) {
+        ctx->r[15] = ctx->r[14];
+        return;
+    }
+    __orig_f_003DFC08(ctx);
 }
 
 /* ============================================================================

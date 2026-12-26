@@ -17,7 +17,7 @@ Welcome to the Obsidian database for **Fire Emblem: Awakening 5e**, a modular C 
 
 ## Core Documentation
 
-- [[09-Agent-Context]] — **Fast Agent Context Sheet:** Compact single-file reference (134 hooks, file map, verified Awakening struct offsets, hard invariants) for low-token fresh sessions
+- [[09-Agent-Context]] — **Fast Agent Context Sheet:** Compact single-file reference (136 hooks, file map, verified Awakening struct offsets, hard invariants) for low-token fresh sessions
 - [[10-Backlog-and-Tails]] — **Backlog & Playtest "Tails":** Tracked checklist of bugs, action-economy/balance decisions, weapon/spell tuning, and BG3-parity features from playtesting
 - [[08-Rules-Reference/01-Combat-AC-and-Dice]] — **Player & Design Manual:** Complete breakdown of every implemented 5e gameplay rule, exact formulas, 83-class Armor Tiers, Halfling Luck, Slayer/Anti-Armor weapons, and BG3 side-by-side comparisons
 - [[01-Architecture]] — Overall system architecture, hook pipeline, memory layout, and 4-pillar modularity

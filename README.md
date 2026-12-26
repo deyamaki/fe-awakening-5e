@@ -39,7 +39,7 @@ It reworks Fire Emblem: Awakening into a **Baldur's Gate 3 / D&D 5e-style tactic
 
 **You need [`Zelkin1/fe-awakening-recomp`](https://github.com/Zelkin1/fe-awakening-recomp) set up first.**
 
-Unlike texture packs or RomFS mods (which drop into `zakuro/mods`), `fe-awakening-5e` is a **native C code-hook mod** (`134` function hooks declared in [`hooks.json`](hooks.json)):
+Unlike texture packs or RomFS mods (which drop into `zakuro/mods`), `fe-awakening-5e` is a **native C code-hook mod** (`136` function hooks declared in [`hooks.json`](hooks.json)):
 
 1. **`fe-awakening-recomp`** (`zakuro` + `3dsrecomp`) converts your own legally dumped game into local C files (`code000.c`, `...`) and object files (`code000.o`, `...`) on your computer.
 2. **`fe-awakening-5e`** reads that local `3dsrecomp` build cache **without modifying it**, patches only the hooked functions in its own `work/build/` folder, compiles this mod's clean-room C code (`src/`), and links a separate modded library (`out/fe_awakening_5e.so` on Linux, `out/fe_awakening_5e.dll` on Windows).
@@ -47,7 +47,7 @@ Unlike texture packs or RomFS mods (which drop into `zakuro/mods`), `fe-awakenin
 
 > **Important — USA Release Required (`00040000000A0500`):**
 > While `fe-awakening-recomp`'s own launcher primarily documents the European release (`000400000009F100`), `zakuro` / `3dsrecomp` also recompiles the **USA release (`CTR-P-AFEE`, Title ID `00040000000A0500`, Rev 0)**.
-> - All 134 function hooks and memory addresses in this mod currently target **USA Rev 0 (`00040000000A0500`)** — EUR and JPN binaries have different code addresses and will not match.
+> - All 136 function hooks and memory addresses in this mod currently target **USA Rev 0 (`00040000000A0500`)** — EUR and JPN binaries have different code addresses and will not match.
 > - **Already have EUR set up in `fe-awakening-recomp`?** Don't worry — `3dsrecomp` stores each region in its own Title ID folder (`000400000009F100` vs. `00040000000A0500`), so recompiling a USA dump sits cleanly alongside your EUR install without overwriting or breaking it.
 
 ---

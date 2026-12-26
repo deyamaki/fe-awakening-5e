@@ -199,10 +199,12 @@ static Fe5eGroupedMenuState g_cat;
  * cleanly to the top-level Main Menu instead of re-opening the Free submenu. */
 static struct {
     bool             active;
+    uint32_t         source_menu;        /* Old MapUnitCommand* that armed this return (never restore onto same menu) */
     uint32_t         unit_ptr;
     int              cat_idx;
     uint32_t         item_vtable;
     Fe5eCustomAction custom_kind;
+    int              sub_layer1_idx;     /* >= 0 to also restore Layer-1 submenu (e.g. Pair Up cost, Throw item) */
     uint8_t          pre_committed_mask;
 } g_cat_return;
 
@@ -352,6 +354,7 @@ static struct {
     bool              ready;
     uint32_t          actor_u;
     int               inv_slot;
+    int               menu_idx;
     Fe5eThrowItemInfo info;
     float             range_u;
 } g_pending_throw_aim;
@@ -2097,6 +2100,7 @@ static void on_throw_item_decide(Context *ctx, int item_index, void *user_data) 
     g_pending_throw_aim.ready    = false;
     g_pending_throw_aim.actor_u  = u;
     g_pending_throw_aim.inv_slot = ts->inv_slot;
+    g_pending_throw_aim.menu_idx = item_index;
     g_pending_throw_aim.info     = ts->info;
     g_pending_throw_aim.range_u  = fe5e_throw_calc_range(str_val);
 
@@ -2106,7 +2110,7 @@ static void on_throw_item_decide(Context *ctx, int item_index, void *user_data) 
     call_guest_ret(ctx, 0x001DBE10u, f_001DBE10, wait_it, 0u, 0u);
 }
 
-static bool open_throw_item_submenu(Context *ctx, uint32_t u) {
+static bool open_throw_item_submenu(Context *ctx, uint32_t u, int initial_index, bool instant) {
     if (u < 0x00100000u) return false;
     memset(&g_throw_menu, 0, sizeof(g_throw_menu));
     g_throw_menu.actor_u = u;
@@ -2114,7 +2118,7 @@ static bool open_throw_item_submenu(Context *ctx, uint32_t u) {
     Fe5eSubMenuSpec spec;
     memset(&spec, 0, sizeof(spec));
     spec.parent_menu_fallback = g_cat.menu_proc;
-    spec.initial_index        = 0;
+    spec.instant              = instant;
 
     for (int s = 0; s < 5; ++s) {
         uint16_t iid  = get_unit_slot_item_id(ctx, u, s);
@@ -2153,6 +2157,7 @@ static bool open_throw_item_submenu(Context *ctx, uint32_t u) {
 
     if (g_throw_menu.count <= 0) return false;
     spec.item_count        = g_throw_menu.count;
+    spec.initial_index     = (initial_index >= 0 && initial_index < g_throw_menu.count) ? initial_index : 0;
     spec.on_decide         = on_throw_item_decide;
     spec.user_data         = NULL;
     spec.decide_close_mask = 0x0110u; /* Close L1 + L0 + Main cleanly */
@@ -2293,6 +2298,8 @@ void fe5e_actions_on_throw_impact(
     fe5e_initiative_check_aggro_after_action(ctx);
 }
 
+static bool open_pairup_cost_submenu(Context *ctx, uint32_t item_obj, int initial_index, bool instant);
+
 static void on_cat_submenu_decide(Context *ctx, int item_index, void *user_data) {
     int cat = (int)(intptr_t)user_data;
     if (cat < 0 || cat >= FE5E_CAT_MENU_COUNT) return;
@@ -2301,7 +2308,7 @@ static void on_cat_submenu_decide(Context *ctx, int item_index, void *user_data)
 
     if (ent->custom_kind == FE5E_CUSTOM_THROW_AIM) {
         /* Open Layer 1 cascading Throw item picker right beside Action -> Throw! */
-        open_throw_item_submenu(ctx, get_mind_unit(ctx));
+        open_throw_item_submenu(ctx, get_mind_unit(ctx), 0, false);
         return;
     }
 
@@ -2326,10 +2333,12 @@ static void on_cat_submenu_decide(Context *ctx, int item_index, void *user_data)
         if (return_to_sub) {
             uint32_t mind = get_mind_ptr(ctx);
             g_cat_return.active             = true;
+            g_cat_return.source_menu        = g_cat.menu_proc;
             g_cat_return.unit_ptr           = get_mind_unit(ctx);
             g_cat_return.cat_idx            = cat;
             g_cat_return.item_vtable        = ent->vtable;
             g_cat_return.custom_kind        = ent->custom_kind;
+            g_cat_return.sub_layer1_idx     = -1;
             g_cat_return.pre_committed_mask = (mind >= 0x00100000u) ? rd8(ctx, mind + 0x0Fu) : 0u;
         } else {
             g_cat_return.active = false;
@@ -2367,8 +2376,18 @@ static bool open_cat_submenu(Context *ctx, int cat_idx, int initial_index, bool 
     return fe5e_submenu_open(ctx, &spec);
 }
 
+bool fe5e_actions_is_pending_menu_restore(uint32_t menu_proc) {
+    if (!g_cat_return.active || !g_cat.active || menu_proc < 0x00100000u) return false;
+    if (menu_proc != g_cat.menu_proc) return false;
+    if (g_cat_return.source_menu >= 0x00100000u && menu_proc == g_cat_return.source_menu) return false;
+    return true;
+}
+
 void fe5e_actions_on_menu_tick(Context *ctx, uint32_t menu_proc) {
+    /* Top-level MapUnitCommand instant restore -> re-open Layer-0 (and Layer-1) submenu synchronously!
+     * NEVER fire onto the dying source_menu that armed this return (e.g. during 2-layer close)! */
     if (!ctx || !g_cat_return.active || !g_cat.active || menu_proc != g_cat.menu_proc) return;
+    if (g_cat_return.source_menu >= 0x00100000u && menu_proc == g_cat_return.source_menu) return;
     /* Wait until Awakening has computed MapUnitCommand's layout width (+0x60) & item positions */
     if (rd32(ctx, menu_proc + 0x60u) <= 16u) return;
 
@@ -2376,6 +2395,7 @@ void fe5e_actions_on_menu_tick(Context *ctx, uint32_t menu_proc) {
     uint32_t want_u   = g_cat_return.unit_ptr;
     uint32_t want_vt  = g_cat_return.item_vtable;
     Fe5eCustomAction want_ck = g_cat_return.custom_kind;
+    int      want_l1  = g_cat_return.sub_layer1_idx;
     uint8_t  pre_mask = g_cat_return.pre_committed_mask;
     g_cat_return.active = false;
 
@@ -2396,9 +2416,25 @@ void fe5e_actions_on_menu_tick(Context *ctx, uint32_t menu_proc) {
         }
     }
     if (want_idx < 0) return; /* Previously chosen item no longer enabled -> stay on Main Menu */
-    /* Snap top-level MapUnitCommand & returning submenu straight into settled state (zero slide/flash) */
+    /* Snap top-level MapUnitCommand & returning submenu(s) straight into settled state on frame 0!
+     * Because fe5e_submenu_open(instant=true) now runs CalcWidth/CalcHeight/CalcItemPositions
+     * synchronously, Layer 0 AND Layer 1 both open & settle on this exact same frame BEFORE
+     * Awakening draws a single pixel -> zero blank-box frames and zero menu waterfall! */
     wr32(ctx, menu_proc + 0xA8u, 0x3F800000u); /* 1.0f */
-    open_cat_submenu(ctx, cat, want_idx, true);
+    fe5e_log_cat(
+        FE5E_LVL_INFO, FE5E_CAT_COMBAT,
+        "[5E MENU] B-cancel restore cat=%d idx=%d l1=%d (menu=0x%08X)",
+        cat, want_idx, want_l1, menu_proc
+    );
+    if (open_cat_submenu(ctx, cat, want_idx, true) && want_l1 >= 0) {
+        fe5e_submenu_set_top_clicked_item(want_idx);
+        uint32_t l1_item = g_cat.buckets[cat][want_idx].real_item;
+        if (want_vt == FE_VTABLE_CMD_UNITED && l1_item >= 0x00100000u) {
+            open_pairup_cost_submenu(ctx, l1_item, want_l1, true);
+        } else if (want_ck == FE5E_CUSTOM_THROW_AIM) {
+            open_throw_item_submenu(ctx, want_u, want_l1, true);
+        }
+    }
 }
 
 static void cat_bucket_add(
@@ -2475,15 +2511,15 @@ void f_001DBC34(Context *ctx) { /* mapUnitCommand::Cheer::CheckUsability (Rally 
 void f_001DBCF0(Context *ctx) { /* mapUnitCommand::Cheer::GetName */
     if (ctx->r[15] == 0x001DBCF0u) {
         uint32_t obj = ctx->r[0];
-        uint32_t sub_ptr = 0u;
-        if (fe5e_submenu_handle_get_name(ctx, obj, &sub_ptr)) {
-            ctx->r[0]  = sub_ptr;
-            ctx->r[15] = ctx->r[14];
-            return;
-        }
         int cat_idx = find_top_cat_index(obj);
         if (cat_idx >= 0 && ensure_custom_cmd_pool(ctx)) {
             ctx->r[0]  = g_str_cat_name[cat_idx];
+            ctx->r[15] = ctx->r[14];
+            return;
+        }
+        uint32_t sub_ptr = 0u;
+        if (fe5e_submenu_handle_get_name(ctx, obj, &sub_ptr)) {
+            ctx->r[0]  = sub_ptr;
             ctx->r[15] = ctx->r[14];
             return;
         }
@@ -2511,12 +2547,6 @@ void f_001DBCF0(Context *ctx) { /* mapUnitCommand::Cheer::GetName */
 void f_001DBCD8(Context *ctx) { /* mapUnitCommand::Cheer::GetHelp */
     if (ctx->r[15] == 0x001DBCD8u) {
         uint32_t obj = ctx->r[0];
-        uint32_t sub_ptr = 0u;
-        if (fe5e_submenu_handle_get_help(ctx, obj, &sub_ptr)) {
-            ctx->r[0]  = sub_ptr;
-            ctx->r[15] = ctx->r[14];
-            return;
-        }
         int cat_idx = find_top_cat_index(obj);
         if (cat_idx >= 0 && ensure_custom_cmd_pool(ctx)) {
             if (g_cat.cat_enabled[cat_idx]) {
@@ -2526,6 +2556,12 @@ void f_001DBCD8(Context *ctx) { /* mapUnitCommand::Cheer::GetHelp */
             } else {
                 ctx->r[0] = g_str_cat_help_empty[cat_idx];
             }
+            ctx->r[15] = ctx->r[14];
+            return;
+        }
+        uint32_t sub_ptr = 0u;
+        if (fe5e_submenu_handle_get_help(ctx, obj, &sub_ptr)) {
+            ctx->r[0]  = sub_ptr;
             ctx->r[15] = ctx->r[14];
             return;
         }
@@ -2825,9 +2861,84 @@ static void on_pairup_cost_submenu_decide(Context *ctx, int item_index, void *us
     g_pairup_lead_cost = (item_index == 1)
                        ? FE5E_PAIRUP_COST_BONUS
                        : FE5E_PAIRUP_COST_HALF_MOV;
+    /* Explicitly arm 2-layer B-cancel return so pressing B in Pair-Up Target Select drops
+     * the player right back onto the chosen "-50% Move" / "Bonus Action" option! */
+    uint32_t mind = get_mind_ptr(ctx);
+    g_cat_return.active             = true;
+    g_cat_return.source_menu        = g_cat.menu_proc;
+    g_cat_return.unit_ptr           = get_mind_unit(ctx);
+    g_cat_return.cat_idx            = FE5E_CAT_MENU_ACTION;
+    g_cat_return.item_vtable        = FE_VTABLE_CMD_UNITED;
+    g_cat_return.custom_kind        = FE5E_CUSTOM_NONE;
+    g_cat_return.sub_layer1_idx     = (item_index == 1) ? 1 : 0;
+    g_cat_return.pre_committed_mask = (mind >= 0x00100000u) ? rd8(ctx, mind + 0x0Fu) : 0u;
     if (g_active_united_item >= 0x00100000u) {
+        wr32(ctx, g_active_united_item + 0x0Cu, g_cat.menu_proc);
+        wr32(ctx, g_active_united_item + 0x30u, rd32(ctx, g_active_united_item + 0x30u) & ~2u);
         call_guest_ret(ctx, 0x001DC39Cu, __orig_f_001DC39C, g_active_united_item, 0u, 0u);
     }
+}
+
+static bool open_pairup_cost_submenu(Context *ctx, uint32_t item_obj, int initial_index, bool instant) {
+    if (!ctx || item_obj < 0x00100000u) return false;
+    uint32_t actor = get_mind_unit(ctx);
+    uint32_t mi    = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
+    uint32_t mt    = (mi >= 0x00100000u) ? rd32(ctx, mi + 0x1Cu) : 0u;
+    if (!is_player_unit(ctx, actor) || mt < 0x00100000u) return false;
+
+    /* Populate Pair-Up targets now to inspect which Lead cost options are available */
+    call_guest_ret(ctx, 0x002DD6A0u, f_002DD6A0, mt, 0u, 0u);
+    wr32(ctx, mt + 0x00u, actor);
+    if (act_writable(ctx, mt + 0x06u, 1u)) mem_write8(ctx, mt + 0x06u, (uint8_t)FE5E_MIND_PAIR_UP);
+    call_guest_ret(ctx, 0x002DD5D4u, f_002DD5D4, mt, 0u, 0u);
+
+    int32_t cnt = (int32_t)rd32(ctx, mt + 0x608u);
+    bool any_not_done = false;
+    bool any_can_mov  = false;
+    bool any_can_bns  = false;
+    if (cnt > 0 && cnt <= 64) {
+        for (int32_t ti = 0; ti < cnt; ++ti) {
+            uint32_t tu = rd32(ctx, mt + 0x08u + (uint32_t)ti * 12u);
+            if (tu < 0x00100000u) continue;
+            bool done = fe5e_initiative_is_unit_done_this_round(ctx, tu);
+            if (!done) {
+                any_not_done = true;
+                int8_t pmov = estimate_paired_lead_mov(ctx, tu, actor);
+                bool waiting_init = ((rd32(ctx, tu + 0x94u) & 0x01u) != 0u);
+                const Fe5eUnitActionState *tst = waiting_init ? NULL : fe5e_actions_find_const(&g_actions, tu);
+                if (fe5e_actions_lead_can_pay_pairup(tst, pmov, FE5E_PAIRUP_COST_HALF_MOV, false)) {
+                    any_can_mov = true;
+                }
+                if (fe5e_actions_lead_can_pay_pairup(tst, pmov, FE5E_PAIRUP_COST_BONUS, false)) {
+                    any_can_bns = true;
+                }
+            }
+        }
+    }
+
+    if (!any_not_done) return false;
+
+    g_active_united_item = item_obj;
+    wr32(ctx, item_obj + 0x0Cu, g_cat.menu_proc);
+    wr32(ctx, item_obj + 0x30u, rd32(ctx, item_obj + 0x30u) & ~2u);
+
+    Fe5eSubMenuSpec spec;
+    memset(&spec, 0, sizeof(spec));
+    spec.parent_item_obj      = item_obj;
+    spec.parent_menu_fallback = g_active_unit_cmd_menu;
+    spec.item_count           = 2;
+    spec.initial_index        = (initial_index == 1 && any_can_bns) ? 1 : 0;
+    spec.instant              = instant;
+    spec.items[0].label       = "-50% Move";
+    spec.items[0].help        = "Pair Up: Lead pays half max movement (keeps Bonus & Main Action).";
+    spec.items[0].enabled     = any_can_mov || !any_can_bns;
+    spec.items[1].label       = "Bonus Action";
+    spec.items[1].help        = "Pair Up: Lead pays Bonus Action (keeps full movement & Main Action).";
+    spec.items[1].enabled     = any_can_bns;
+    spec.on_decide            = on_pairup_cost_submenu_decide;
+    spec.decide_close_mask    = 0x0110u;
+
+    return fe5e_submenu_open(ctx, &spec);
 }
 
 void f_001DC39C(Context *ctx) { /* mapUnitCommand::United::Decide -> reusable Fe5eSubMenu Lead Cost menu */
@@ -2836,68 +2947,13 @@ void f_001DC39C(Context *ctx) { /* mapUnitCommand::United::Decide -> reusable Fe
         uint32_t item_obj = ctx->r[0];
         bool disabled = (item_obj >= 0x00100000u) && ((rd32(ctx, item_obj + 0x30u) & 2u) != 0u);
         if (cfg && cfg->enable_5e_actions && !disabled && item_obj >= 0x00100000u) {
-            uint32_t actor = get_mind_unit(ctx);
-            uint32_t mi    = rd32(ctx, FE_MAP_INFO_PTR_ADDR);
-            uint32_t mt    = (mi >= 0x00100000u) ? rd32(ctx, mi + 0x1Cu) : 0u;
-            if (is_player_unit(ctx, actor) && mt >= 0x00100000u) {
-                /* Populate Pair-Up targets now to inspect which Lead cost options are available */
-                call_guest_ret(ctx, 0x002DD6A0u, f_002DD6A0, mt, 0u, 0u);
-                wr32(ctx, mt + 0x00u, actor);
-                if (act_writable(ctx, mt + 0x06u, 1u)) mem_write8(ctx, mt + 0x06u, (uint8_t)FE5E_MIND_PAIR_UP);
-                call_guest_ret(ctx, 0x002DD5D4u, f_002DD5D4, mt, 0u, 0u);
-
-                int32_t cnt = (int32_t)rd32(ctx, mt + 0x608u);
-                bool any_not_done = false;
-                bool any_can_mov  = false;
-                bool any_can_bns  = false;
-                if (cnt > 0 && cnt <= 64) {
-                    for (int32_t ti = 0; ti < cnt; ++ti) {
-                        uint32_t tu = rd32(ctx, mt + 0x08u + (uint32_t)ti * 12u);
-                        if (tu < 0x00100000u) continue;
-                        bool done = fe5e_initiative_is_unit_done_this_round(ctx, tu);
-                        if (!done) {
-                            any_not_done = true;
-                            int8_t pmov = estimate_paired_lead_mov(ctx, tu, actor);
-                            bool waiting_init = ((rd32(ctx, tu + 0x94u) & 0x01u) != 0u);
-                            const Fe5eUnitActionState *tst = waiting_init ? NULL : fe5e_actions_find_const(&g_actions, tu);
-                            if (fe5e_actions_lead_can_pay_pairup(tst, pmov, FE5E_PAIRUP_COST_HALF_MOV, false)) {
-                                any_can_mov = true;
-                            }
-                            if (fe5e_actions_lead_can_pay_pairup(tst, pmov, FE5E_PAIRUP_COST_BONUS, false)) {
-                                any_can_bns = true;
-                            }
-                        }
-                    }
-                }
-
-                /* If all adjacent allies already ended their turns, skip the cost submenu cleanly! */
-                if (!any_not_done) {
-                    g_pairup_lead_cost = FE5E_PAIRUP_COST_HALF_MOV;
-                    __orig_f_001DC39C(ctx);
-                    return;
-                }
-
-                g_active_united_item = item_obj;
-                Fe5eSubMenuSpec spec;
-                memset(&spec, 0, sizeof(spec));
-                spec.parent_item_obj      = item_obj;
-                spec.parent_menu_fallback = g_active_unit_cmd_menu;
-                spec.item_count           = 2;
-                spec.items[0].label       = "-50% Move";
-                spec.items[0].help        = "Pair Up: Lead pays half max movement (keeps Bonus & Main Action).";
-                spec.items[0].enabled     = any_can_mov || !any_can_bns;
-                spec.items[1].label       = "Bonus Action";
-                spec.items[1].help        = "Pair Up: Lead pays Bonus Action (keeps full movement & Main Action).";
-                spec.items[1].enabled     = any_can_bns;
-                spec.on_decide            = on_pairup_cost_submenu_decide;
-                spec.decide_close_mask    = 0x0110u;
-
-                if (fe5e_submenu_open(ctx, &spec)) {
-                    ctx->r[0]  = 0x0100u; /* Confirm SFX + keep parent paused behind submenu */
-                    ctx->r[15] = ctx->r[14];
-                    return;
-                }
+            if (open_pairup_cost_submenu(ctx, item_obj, 0, false)) {
+                ctx->r[0]  = 0x0100u; /* Confirm SFX + keep parent paused behind submenu */
+                ctx->r[15] = ctx->r[14];
+                return;
             }
+            /* All adjacent allies already ended their turns -> skip cost submenu cleanly */
+            g_pairup_lead_cost = FE5E_PAIRUP_COST_HALF_MOV;
         }
     }
     __orig_f_001DC39C(ctx);
@@ -3049,6 +3105,10 @@ void f_001DB8AC(Context *ctx) {
 
 void f_001DB820(Context *ctx) {
     if (ctx->r[15] == 0x001DB820u) {
+        if (fe5e_submenu_is_deferred_breaking()) {
+            __orig_f_001DB820(ctx);
+            return;
+        }
         g_cat_return.active = false;
         fe5e_submenu_on_parent_menu_close(ctx->r[0]);
         const Fe5eDebugConfig *cfg = fe5e_debug_get();
@@ -3170,10 +3230,12 @@ void f_00177040(Context *ctx) {
                 }
                 uint32_t mind = get_mind_ptr(ctx);
                 g_cat_return.active             = true;
+                g_cat_return.source_menu        = 0u;
                 g_cat_return.unit_ptr           = u;
                 g_cat_return.cat_idx            = FE5E_CAT_MENU_ACTION;
                 g_cat_return.item_vtable        = 0u;
                 g_cat_return.custom_kind        = FE5E_CUSTOM_THROW_AIM;
+                g_cat_return.sub_layer1_idx     = g_pending_throw_aim.menu_idx;
                 g_cat_return.pre_committed_mask = (mind >= 0x00100000u) ? rd8(ctx, mind + 0x0Fu) : 0u;
 
                 fe5e_free_move_request_y_menu(u);
